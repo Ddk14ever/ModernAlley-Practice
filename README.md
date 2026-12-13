@@ -1,7 +1,7 @@
 # ModernAlley
 
-**Developed By [Ddk1] & [Revere Group] 
-*Primary Contributors: [Hamza], [Remi] , [Emmy] & [Ddk1]
+**Developed By [Ddk1] & [Revere Group] **
+*Primary Contributors: [Hamza], [Remi] , [Emmy] & [Ddk1]*
 
 (Actually the 1.8.8Alley is **No longer in development**.This is an Alley fork by Ddk1 and All new codes is unrelated to the original developer [Revere Group]. If you need to get in touch, please contact Ddk1.)
 
