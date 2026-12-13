@@ -48,6 +48,7 @@ public class ClientVersionServiceImpl implements ClientVersionService, Listener 
     public void initialize(AlleyContext context) {
         viaApi();
         Bukkit.getPluginManager().registerEvents(this, AlleyPlugin.getInstance());
+        Bukkit.getPluginManager().registerEvents(new LegacyBlockPlaceSoundListener(this), AlleyPlugin.getInstance());
         // Players already online (plugin reload) still need a cached value.
         Bukkit.getOnlinePlayers().forEach(this::cache);
     }

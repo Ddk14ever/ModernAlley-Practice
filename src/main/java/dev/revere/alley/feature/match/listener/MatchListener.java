@@ -20,6 +20,10 @@ import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingVoidDeathIm
 import dev.revere.alley.feature.kit.setting.types.mode.*;
 import dev.revere.alley.feature.match.Match;
 import dev.revere.alley.feature.match.MatchState;
+import dev.revere.alley.feature.match.rating.MatchRatingDamageTracker;
+import dev.revere.alley.feature.match.listener.types.MatchDamageListener;
+import dev.revere.alley.feature.combat.CombatAttribution;
+import dev.revere.alley.feature.combat.CombatService;
 import dev.revere.alley.feature.match.internal.types.RoundsMatch;
 import dev.revere.alley.feature.match.model.GameParticipant;
 import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
@@ -38,6 +42,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
@@ -122,9 +127,7 @@ public class MatchListener implements Listener {
 
         if (profile.getState() == ProfileState.PLAYING) {
             if (match.getState() == MatchState.STARTING || match.getState() == MatchState.ENDING_ROUND || match.getState() == MatchState.RESTARTING_ROUND) {
-                boolean humanInBotMatch = AlleyPlugin.getInstance().getService(BotService.class)
-                        .getSession(player) != null;
-                if (!humanInBotMatch && matchKit.isSettingEnabled(KitSettingDenyMovementImpl.class)) {
+                if (matchKit.isSettingEnabled(KitSettingDenyMovementImpl.class)) {
                     List<GameParticipant<MatchGamePlayer>> participants = match.getParticipants();
                     match.denyPlayerMovement(participants);
                 }
@@ -229,6 +232,15 @@ public class MatchListener implements Listener {
             event.setCancelled(true);
             return;
         }
+
+        // This accepted lethal event is cancelled below and never reaches damage MONITOR handlers.
+        MatchRatingDamageTracker.record(match, event);
+        Player attacker = CombatAttribution.getAttacker(event.getDamageSource());
+        if (attacker != null && !attacker.equals(player) && match.getGamePlayer(attacker) != null
+                && match.getParticipant(attacker) != match.getParticipant(player)) {
+            AlleyPlugin.getInstance().getService(CombatService.class).setLastAttacker(player, attacker);
+        }
+        if (event instanceof EntityDamageByEntityEvent attack) MatchDamageListener.recordCombatHit(match, attack);
 
         // Cancel the lethal hit so health never reaches zero, and leave the next hit
         // immediately acceptable for respawn-window kits (stale i-frames must not

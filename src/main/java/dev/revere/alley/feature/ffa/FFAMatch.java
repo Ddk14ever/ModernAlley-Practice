@@ -1,6 +1,7 @@
 package dev.revere.alley.feature.ffa;
 
 import dev.revere.alley.AlleyPlugin;
+import dev.revere.alley.visual.nametag.NametagService;
 import dev.revere.alley.common.text.CC;
 import dev.revere.alley.core.locale.LocaleService;
 import dev.revere.alley.core.locale.internal.impl.message.GameMessagesLocaleImpl;
@@ -104,6 +105,7 @@ public abstract class FFAMatch {
         profile.setFfaMatch(this);
 
         visibilityService.updateVisibility(player);
+        this.plugin.getService(NametagService.class).updatePlayerState(player);
         hotbarService.applyHotbarItems(player);
 
         player.teleport(this.arena.getCenter());
@@ -132,6 +134,7 @@ public abstract class FFAMatch {
         profile.setFfaMatch(null);
 
         visibilityService.updateVisibility(player);
+        this.plugin.getService(NametagService.class).updatePlayerState(player);
         hotbarService.applyHotbarItems(player);
 
         player.setCollidable(true);

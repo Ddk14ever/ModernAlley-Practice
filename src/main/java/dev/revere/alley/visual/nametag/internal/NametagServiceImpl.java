@@ -3,6 +3,9 @@ package dev.revere.alley.visual.nametag.internal;
 import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.bootstrap.AlleyContext;
 import dev.revere.alley.bootstrap.annotation.Service;
+import dev.revere.alley.core.profile.Profile;
+import dev.revere.alley.core.profile.ProfileService;
+import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.visual.nametag.model.NametagPerspective;
 import dev.revere.alley.visual.nametag.NametagService;
 import lombok.Getter;
@@ -15,6 +18,8 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -80,6 +85,32 @@ public class NametagServiceImpl implements NametagService, Listener {
                 otherPlayerPerspective.updateNametagFor(player);
             }
         }
+    }
+
+    @Override
+    public void updateKitNametags(Kit kit) {
+        if (!Bukkit.isPrimaryThread()) {
+            Bukkit.getScheduler().runTask(plugin, () -> updateKitNametags(kit));
+            return;
+        }
+        ProfileService profiles = this.plugin.getService(ProfileService.class);
+        Set<Player> affectedPlayers = new HashSet<>();
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            Profile profile = profiles.getProfile(player.getUniqueId());
+            if (profile != null && ((profile.getMatch() != null && profile.getMatch().getKit() == kit)
+                    || (profile.getFfaMatch() != null && profile.getFfaMatch().getKit() == kit))) {
+                affectedPlayers.add(player);
+                if (profile.getMatch() != null) {
+                    // Native bot participants may not be in Bukkit's online-player list.
+                    profile.getMatch().getParticipants().forEach(participant ->
+                            participant.getAllPlayers().forEach(gamePlayer -> {
+                                Player target = gamePlayer.getTeamPlayer();
+                                if (target != null) affectedPlayers.add(target);
+                            }));
+                }
+            }
+        }
+        affectedPlayers.forEach(this::updatePlayerState);
     }
 
     @EventHandler(priority = EventPriority.LOWEST)

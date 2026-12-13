@@ -1,6 +1,7 @@
 package dev.revere.alley.feature.match.internal.types;
 
 import dev.revere.alley.AlleyPlugin;
+import dev.revere.alley.feature.duel.DuelRematchService;
 import dev.revere.alley.common.InventoryUtil;
 import dev.revere.alley.common.ListenerUtil;
 import dev.revere.alley.common.PlayerUtil;
@@ -37,6 +38,10 @@ import dev.revere.alley.feature.level.data.LevelData;
 import dev.revere.alley.feature.leaderboard.LeaderboardService;
 import dev.revere.alley.feature.match.Match;
 import dev.revere.alley.feature.match.MatchState;
+import dev.revere.alley.feature.match.rating.MatchRatingEndReason;
+import dev.revere.alley.feature.match.rating.MatchRatingResult;
+import dev.revere.alley.feature.match.rating.MatchRatingService;
+import dev.revere.alley.feature.match.snapshot.Snapshot;
 import dev.revere.alley.feature.match.model.BaseRaiderRole;
 import dev.revere.alley.feature.match.model.GameParticipant;
 import dev.revere.alley.feature.match.model.MatchGamePlayerData;
@@ -77,6 +82,7 @@ public class DefaultMatch extends Match {
 
     private GameParticipant<MatchGamePlayer> winner;
     private GameParticipant<MatchGamePlayer> loser;
+    private boolean matchRatingCalculated;
 
     /**
      * Constructor for the MatchRegularImpl class.
@@ -190,6 +196,9 @@ public class DefaultMatch extends Match {
         this.winner = winner;
         this.loser = loser;
 
+        this.calculateMatchRating(loser);
+        this.preparePartyDeathSpectators();
+        this.plugin.getService(DuelRematchService.class).prepareResult(this);
         broadcastMatchOutcome(winner, loser);
         processStatistics(winner, loser);
 
@@ -201,6 +210,25 @@ public class DefaultMatch extends Match {
         // 聊天版与结果阶段的物品版共存（两者都可使用）。
         MatchUtility.sendPlayAgain(this);
         super.handleRoundEnd();
+    }
+
+    private void calculateMatchRating(GameParticipant<MatchGamePlayer> loser) {
+        if (this.matchRatingCalculated) return;
+        this.matchRatingCalculated = true;
+
+        if (!this.isRanked() || !this.isAffectStatistics() || this.isTeamMatch()) return;
+
+        if (this.getRatingEndReason() == MatchRatingEndReason.OTHER) {
+            MatchGamePlayer losingPlayer = loser.getLeader();
+            if (losingPlayer.isDisconnected()) {
+                this.setRatingEndReason(MatchRatingEndReason.FORFEIT);
+            } else if (losingPlayer.isDead()) {
+                this.setRatingEndReason(MatchRatingEndReason.ELIMINATION);
+            }
+        }
+
+        MatchRatingResult result = this.plugin.getService(MatchRatingService.class).calculate(this);
+        this.setMatchRatingResult(result);
     }
 
     /**
@@ -267,7 +295,7 @@ public class DefaultMatch extends Match {
         // the paper does not depend on a queue being available.
         // Bot对局也发放"再来一局"纸，但点击后用相同套件与难度重开Bot对局，而不是排位匹配。
         boolean botMatch = this.getBotDifficultyId() != null;
-        if (!botMatch && this.getQueue() == null) return;
+        if (!botMatch && !this.isDirectDuel() && this.getQueue() == null) return;
 
         Player winnerPlayer = winner.getLeader().getTeamPlayer();
         if (isHumanParticipant(winnerPlayer)) {
@@ -834,6 +862,7 @@ public class DefaultMatch extends Match {
 
         MatchGamePlayer gamePlayer = this.getFromAllGamePlayers(player);
         if (gamePlayer != null) {
+            if (this.isRanked()) gamePlayer.setRatingSnapshot(new Snapshot(player, false));
             gamePlayer.setDisconnected(true);
             gamePlayer.setEliminated(true);
             if (!gamePlayer.isDead()) {

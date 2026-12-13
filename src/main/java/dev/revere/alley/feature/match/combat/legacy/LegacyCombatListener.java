@@ -53,6 +53,7 @@ public class LegacyCombatListener implements Listener {
     private final LegacyCombatService svc;
     private final LegacyProjectileCollisionTracker projectileCollisionTracker;
     private final LegacyProjectileVelocity projectileVelocity;
+    private final LegacyProjectileLaunch projectileLaunch;
     private final LegacyFoodUseController foodUseController;
     private final java.util.Random blockRng = new java.util.Random();
     private final Set<UUID> pendingPearlDamageVictims = new HashSet<>();
@@ -62,6 +63,7 @@ public class LegacyCombatListener implements Listener {
         this.svc = svc;
         this.projectileCollisionTracker = new LegacyProjectileCollisionTracker(svc);
         this.projectileVelocity = new LegacyProjectileVelocity();
+        this.projectileLaunch = new LegacyProjectileLaunch();
         this.foodUseController = new LegacyFoodUseController();
     }
 
@@ -275,7 +277,10 @@ public class LegacyCombatListener implements Listener {
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onLegacyThrownVelocity(PlayerLaunchProjectileEvent event) {
         Projectile projectile = event.getProjectile();
-        if (!isLegacyThrowable(projectile)) return;
+        // Only splash potions keep the subtractive compensation: their trajectory is
+        // tuned per KB profile by PotionMotionListener. Every other legacy throwable
+        // receives the exact 1.8 launch in onThrownProjectileLaunch instead.
+        if (!(projectile instanceof ThrownPotion)) return;
         Player player = event.getPlayer();
         if (!svc.hasSwordBlockKB(player.getUniqueId())) return;
 
@@ -302,6 +307,11 @@ public class LegacyCombatListener implements Listener {
         if (!(projectile.getShooter() instanceof Player player)) return;
         if (!svc.hasSwordBlockKB(player.getUniqueId())) return;
 
+        if (!(projectile instanceof ThrownPotion)) {
+            // 1.8.8 EntityThrowable: fixed origin and velocity, no inherited shooter
+            // movement. Applied once, before tracking snapshots the launch origin.
+            this.projectileLaunch.apply(projectile, player, blockRng);
+        }
         if (projectile instanceof Snowball || projectile instanceof Egg || projectile instanceof EnderPearl) {
             LegacyProjectileData.mark(projectile, 0);
         }
@@ -454,22 +464,12 @@ public class LegacyCombatListener implements Listener {
         if (!(hook.getShooter() instanceof Player p)) return;
         if (!svc.hasSwordBlockKB(p.getUniqueId())) return;
 
-        Location facing = p.getLocation();
-        double yaw = Math.toRadians(facing.getYaw());
-        double pitch = Math.toRadians(facing.getPitch());
-        Vector velocity = new Vector(
-                -Math.sin(yaw) * Math.cos(pitch) * 0.4,
-                -Math.sin(pitch) * 0.4,
-                Math.cos(yaw) * Math.cos(pitch) * 0.4).normalize();
-        velocity.add(new Vector(
-                blockRng.nextGaussian() * 0.007499999832361937,
-                blockRng.nextGaussian() * 0.007499999832361937,
-                blockRng.nextGaussian() * 0.007499999832361937));
-        velocity.multiply(1.5);
-        hook.setVelocity(velocity);
+        this.projectileLaunch.apply(hook, p, blockRng);
+        hook.setVelocity(LegacyFishingHookFlight.beforeFirstTick(hook.getVelocity()));
 
         new BukkitRunnable() {
             private Location previousLocation = hook.getLocation().clone();
+            private int previousTicks = hook.getTicksLived();
 
             @Override
             public void run() {
@@ -486,11 +486,12 @@ public class LegacyCombatListener implements Listener {
                     cancel();
                     return;
                 }
-                if (!hook.isInWater() && !hook.isOnGround()) {
-                    Vector current = hook.getVelocity();
-                    current.setY(current.getY() - 0.01);
-                    hook.setVelocity(current);
+                int ticks = hook.getTicksLived();
+                if (ticks != previousTicks && !hook.isInWater() && !hook.isOnGround()
+                        && hook.getState() == FishHook.HookState.UNHOOKED && hook.getHookedEntity() == null) {
+                    hook.setVelocity(LegacyFishingHookFlight.beforeNextTick(hook.getVelocity()));
                 }
+                previousTicks = ticks;
                 previousLocation = currentLocation.clone();
             }
         }.runTaskTimer(plugin(), 1L, 1L);
@@ -722,15 +723,10 @@ public class LegacyCombatListener implements Listener {
         }
     }
 
-    // --- Old attack sounds (play ENTITY_PLAYER_HURT instead of 1.9+ sounds) ---
-
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onOldSound(EntityDamageByEntityEvent e) {
-        if (!(e.getEntity() instanceof Player p)) return;
-        if (!svc.hasOldOffhand(p.getUniqueId())) return;
-        if (isLegacyDamageSupplement(e)) return;
-        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_PLAYER_HURT, 1.0f, 1.0f);
-    }
+    // Native 1.21.11 already emits the single victim hurt sound. Legacy combat
+    // must suppress modern attack sounds, not replay the hurt sound here.
+    // 1.21.11 已经会发送唯一一次受击音效；旧战斗这里只过滤现代攻击音效，
+    // 不再手动重复播放受击音效。
 
     // ================================================================
     //  oldEnchantsArmor — old armour strength, durability, tool damage, sharpness, protection

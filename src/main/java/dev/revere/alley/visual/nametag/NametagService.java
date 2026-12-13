@@ -1,6 +1,7 @@
 package dev.revere.alley.visual.nametag;
 
 import dev.revere.alley.bootstrap.lifecycle.Service;
+import dev.revere.alley.feature.kit.Kit;
 import org.bukkit.entity.Player;
 
 /**
@@ -21,4 +22,7 @@ public interface NametagService extends Service {
      *        状态发生变化的玩家。
      */
     void updatePlayerState(Player player);
+
+    /** Refresh active viewers after the kit's nametag setting changes. */
+    void updateKitNametags(Kit kit);
 }

@@ -31,9 +31,15 @@ public class MatchGamePlayerData {
     private int hits;
     private int criticalHits;
     private int blockedHits;
+    private int bowShots;
+    private int bowHits;
+    private double damageDealt;
 
     private int missedPotions;
     private int thrownPotions;
+    private int healingPotionsThrown;
+    private int healingPotionsResolved;
+    private int healingPotionsMissed;
 
     private int wTapAttempts;
     private int wTapSuccesses;
@@ -124,12 +130,35 @@ public class MatchGamePlayerData {
         this.thrownPotions++;
     }
 
+    public void recordHealingPotionThrow() {
+        this.healingPotionsThrown++;
+    }
+
+    public void recordHealingPotionSplash(boolean missed) {
+        this.healingPotionsResolved++;
+        if (missed) this.healingPotionsMissed++;
+    }
+
     public void incrementCriticalHits() {
         this.criticalHits++;
     }
 
     public void incrementBlockedHits() {
         this.blockedHits++;
+    }
+
+    public void incrementBowShots() {
+        this.bowShots++;
+    }
+
+    public void incrementBowHits() {
+        this.bowHits++;
+    }
+
+    public void addDamageDealt(double amount) {
+        if (Double.isFinite(amount) && amount > 0.0D) {
+            this.damageDealt += amount;
+        }
     }
 
     /** Adds naturally regenerated health (in health points). */

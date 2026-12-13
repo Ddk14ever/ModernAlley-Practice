@@ -5,6 +5,7 @@ import dev.revere.alley.feature.kit.Kit;
 import lombok.Getter;
 import lombok.Setter;
 import org.bukkit.entity.Player;
+import java.util.UUID;
 
 /**
  * @author Emmy
@@ -23,6 +24,7 @@ public class DuelRequest {
 
     private final long expireTime;
     private boolean party;
+    private UUID rematchToken;
 
     /**
      * Instantiates a new Duel request.

@@ -7,6 +7,9 @@ import dev.revere.alley.feature.division.Division;
 import dev.revere.alley.feature.division.DivisionService;
 import dev.revere.alley.feature.layout.data.LayoutData;
 import dev.revere.alley.feature.music.MusicService;
+import dev.revere.alley.feature.match.data.MatchData;
+import dev.revere.alley.feature.match.data.types.MatchDataSolo;
+import dev.revere.alley.feature.match.rating.MatchRatingHistoryCodec;
 import dev.revere.alley.core.profile.Profile;
 import dev.revere.alley.core.profile.data.ProfileData;
 import dev.revere.alley.core.profile.data.types.*;
@@ -207,6 +210,7 @@ public class MongoUtility {
                 .put("globalLevel", safeString(profileData.getGlobalLevel()))
                 .put("selectedTitle", safeString(profileData.getSelectedTitle()))
                 .put("unlockedTitles", safeList(profileData.getUnlockedTitles()))
+                .put("previousMatches", convertPreviousMatches(profileData.getPreviousMatches()))
                 .putSafe("unrankedKitData", profileData::getUnrankedKitData, MongoUtility::convertUnrankedKitData)
                 .putSafe("rankedKitData", profileData::getRankedKitData, MongoUtility::convertRankedKitData)
                 .putSafe("ffaData", profileData::getFfaData, MongoUtility::convertFFAData)
@@ -256,6 +260,8 @@ public class MongoUtility {
             profileData.setUnlockedTitles(new ArrayList<>(unlockedTitles));
         }
 
+        profileData.setPreviousMatches(parsePreviousMatches(profileDataDocument));
+
         parseAndMerge(profileDataDocument, "unrankedKitData", MongoUtility::parseUnrankedKitData,
                 profileData.getUnrankedKitData(), profileData::setUnrankedKitData);
         parseAndMerge(profileDataDocument, "rankedKitData", MongoUtility::parseRankedKitData,
@@ -290,6 +296,30 @@ public class MongoUtility {
         profileData.refreshAllDivisions();
 
         return profileData;
+    }
+
+    private static List<Document> convertPreviousMatches(List<MatchData> matches) {
+        if (matches == null) return List.of();
+        return new ArrayList<>(matches).stream()
+                .filter(MatchDataSolo.class::isInstance)
+                .map(MatchDataSolo.class::cast)
+                .map(MatchRatingHistoryCodec::serialize)
+                .toList();
+    }
+
+    private static List<MatchData> parsePreviousMatches(Document document) {
+        List<MatchData> matches = new ArrayList<>();
+        Object stored = document.get("previousMatches");
+        if (!(stored instanceof List<?> entries)) return matches;
+        for (Object entry : entries) {
+            if (!(entry instanceof Document match)) continue;
+            try {
+                matches.add(MatchRatingHistoryCodec.deserialize(match));
+            } catch (IllegalArgumentException | ClassCastException invalidMatch) {
+                Logger.warn("Skipping an invalid match history entry: " + invalidMatch.getMessage());
+            }
+        }
+        return matches;
     }
 
     public static Document convertCustomBotProfile(CustomBotProfile custom) {

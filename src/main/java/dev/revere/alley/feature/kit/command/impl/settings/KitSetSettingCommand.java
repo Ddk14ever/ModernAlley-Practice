@@ -8,10 +8,12 @@ import dev.revere.alley.feature.kit.setting.KitSetting;
 import dev.revere.alley.feature.kit.setting.KitSettingService;
 import dev.revere.alley.feature.kit.setting.types.combat.KitSettingOldHitDelay;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingPearlCooldownImpl;
+import dev.revere.alley.feature.kit.setting.types.visual.KitSettingEnemyNametag;
 import dev.revere.alley.feature.knockback.KnockbackManager;
 import dev.revere.alley.library.command.BaseCommand;
 import dev.revere.alley.library.command.CommandArgs;
 import dev.revere.alley.library.command.annotation.CommandData;
+import dev.revere.alley.visual.nametag.NametagService;
 import org.bukkit.entity.Player;
 
 /**
@@ -100,6 +102,9 @@ public class KitSetSettingCommand extends BaseCommand {
             boolean enabled = Boolean.parseBoolean(args[2]);
             target.setEnabled(enabled);
             this.plugin.getService(KitService.class).saveKit(kit);
+            if (target instanceof KitSettingEnemyNametag) {
+                this.plugin.getService(NametagService.class).updateKitNametags(kit);
+            }
             player.sendMessage(CC.translate(this.getString(GlobalMessagesLocaleImpl.KIT_SETTING_SET))
                     .replace("{setting-name}", settingName)
                     .replace("{enabled}", String.valueOf(enabled))

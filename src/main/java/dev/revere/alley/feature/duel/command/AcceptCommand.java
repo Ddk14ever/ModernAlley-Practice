@@ -40,13 +40,13 @@ public class AcceptCommand extends BaseCommand {
 
         DuelRequestService duelRequestService = this.plugin.getService(DuelRequestService.class);
         DuelRequest duelRequest = duelRequestService.getDuelRequest(player, target);
-        if (duelRequest == null) {
+        if (duelRequest == null || !duelRequest.getTarget().equals(player)) {
             player.sendMessage(this.getString(GlobalMessagesLocaleImpl.ERROR_DUEL_REQUESTS_INVALID_FROM_PLAYER));
             return;
         }
 
         Profile targetProfile = this.plugin.getService(ProfileService.class).getProfile(target.getUniqueId());
-        if (targetProfile.isBusy()) {
+        if (duelRequest.getRematchToken() == null && targetProfile.isBusy()) {
             player.sendMessage(this.getString(GlobalMessagesLocaleImpl.ERROR_PLAYER_IS_BUSY)
                     .replace("{name-color}", String.valueOf(targetProfile.getNameColor()))
                     .replace("{player}", target.getName())
@@ -55,6 +55,7 @@ public class AcceptCommand extends BaseCommand {
         }
 
         duelRequestService.acceptPendingRequest(duelRequest);
+        if (duelRequestService.getDuelRequests().contains(duelRequest)) return;
         player.sendMessage(this.getString(GameMessagesLocaleImpl.DUEL_REQUEST_ACCEPTED)
                 .replace("{name-color}", String.valueOf(targetProfile.getNameColor()))
                 .replace("{player}", target.getName())

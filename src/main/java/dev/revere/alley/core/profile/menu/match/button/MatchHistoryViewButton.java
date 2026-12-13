@@ -15,11 +15,15 @@ import dev.revere.alley.library.menu.Button;
 import lombok.AllArgsConstructor;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.inventory.ItemStack;
 
 import java.util.UUID;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * @author Emmy
@@ -38,8 +42,10 @@ public class MatchHistoryViewButton extends Button {
             UUID winnerUUID = matchDataSolo.getWinner();
             UUID loserUUID = matchDataSolo.getLoser();
 
-            String winnerName = Bukkit.getOfflinePlayer(winnerUUID).getName();
-            String loserName = Bukkit.getOfflinePlayer(loserUUID).getName();
+            OfflinePlayer winner = winnerUUID == null ? null : Bukkit.getOfflinePlayer(winnerUUID);
+            OfflinePlayer loser = loserUUID == null ? null : Bukkit.getOfflinePlayer(loserUUID);
+            String winnerName = participantName(winner);
+            String loserName = participantName(loser);
 
             DateFormatter dateFormatter = new DateFormatter(DateFormat.DATE_PLUS_TIME, matchDataSolo.getCreationTime());
             String date = dateFormatter.getDateFormat().format(dateFormatter.getDate());
@@ -48,23 +54,26 @@ public class MatchHistoryViewButton extends Button {
 
             Kit kit = AlleyPlugin.getInstance().getService(KitService.class).getKit(matchDataSolo.getKit());
             Arena arena = AlleyPlugin.getInstance().getService(ArenaService.class).getArenaByName(matchDataSolo.getArena());
-
+            List<String> lore = new ArrayList<>(List.of(
+                    "&7" + date,
+                    "",
+                    "&6&lParticipants",
+                    " &6│ Winner: &a" + winnerName,
+                    " &6│ Loser: &c" + loserName,
+                    "",
+                    "&6&lMatch Details",
+                    " &6│ Kit: &6" + (kit == null ? matchDataSolo.getKit() : kit.getDisplayName()),
+                    " &6│ Arena: &6" + (arena == null ? matchDataSolo.getArena() : arena.getDisplayName())
+            ));
+            if (matchDataSolo.getRating() != null) {
+                lore.add(" &6│ Rating: &e" + String.format(Locale.US, "%.2f", matchDataSolo.getRating()));
+            }
+            lore.add("");
+            lore.add("&aClick to view more details!");
             return new ItemBuilder(Material.PLAYER_HEAD)
                     .name("&a&l" + winnerName + " &7vs &c&l" + loserName + " &7(" + rankedStatus + "&7)")
-                    .setSkull(winnerName)
-                    .lore(
-                            "&7" + date,
-                            "",
-                            "&6&lParticipants",
-                            " &6│ Winner: &a" + winnerName,
-                            " &6│ Loser: &c" + loserName,
-                            "",
-                            "&6&lMatch Details",
-                            " &6│ Kit: &6" + kit.getDisplayName(),
-                            " &6│ Arena: &6" + arena.getDisplayName(),
-                            "",
-                            "&aClick to view more details!"
-                    )
+                    .setSkullOwner(winner)
+                    .lore(lore)
                     .hideMeta()
                     .durability(3)
                     .build();
@@ -77,6 +86,15 @@ public class MatchHistoryViewButton extends Button {
                     .hideMeta()
                     .build();
         }
+    }
+
+    private static String participantName(OfflinePlayer participant) {
+        if (participant == null) {
+            return "Unknown";
+        }
+
+        String name = participant.getName();
+        return name == null || name.isBlank() ? participant.getUniqueId().toString() : name;
     }
 
     @Override

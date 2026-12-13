@@ -1232,7 +1232,9 @@ public final class BotMatchSession {
     }
 
     private boolean isHoldingMeleeWeapon() {
-        String name = this.bot.getInventory().getItemInMainHand().getType().name();
+        Material material = this.bot.getInventory().getItemInMainHand().getType();
+        if (material.isAir()) return true;
+        String name = material.name();
         return name.endsWith("_SWORD") || name.endsWith("_AXE");
     }
 
@@ -1961,7 +1963,16 @@ public final class BotMatchSession {
     }
 
     private boolean needsPriorityHealing() {
-        return difficulty.getHealHealth() > 0.0D && bot.getHealth() <= difficulty.getHealHealth();
+        if (difficulty.getHealHealth() <= 0.0D || bot.getHealth() > difficulty.getHealHealth()) return false;
+        // Low health alone must not cancel food/buffs every tick after healing
+        // supplies run out (or while the previous heal is still on cooldown).
+        if (this.goldenAppleSlot >= 0 || this.healingPotionSlot >= 0 || this.healingRecoveryTick > 0) return true;
+        if (this.ticks >= this.nextGoldenAppleTick && findSlot(Material.GOLDEN_APPLE) >= 0) return true;
+        if (this.aiMode != BotAiMode.POTPVP || this.ticks < this.nextHealTick) return false;
+        for (ItemStack item : bot.getInventory().getStorageContents()) {
+            if (PotionUtil.isSplashHealthPotion(item)) return true;
+        }
+        return false;
     }
 
     private void interruptForPriorityHealing() {
@@ -2075,8 +2086,21 @@ public final class BotMatchSession {
         if (lavaSlot < 0 || !target.getType().isAir()
                 || !target.getRelative(BlockFace.DOWN).getType().isSolid()) return false;
 
+        // A bucket must reach the exposed top face of the support block. The
+        // target player's feet alone do not prove that this face is visible.
+        Block support = target.getRelative(BlockFace.DOWN);
+        Location placement = support.getLocation().add(0.5D, 1.0D, 0.5D);
+        Location eye = bot.getEyeLocation();
+        Vector ray = placement.toVector().subtract(eye.toVector());
+        double reach = ray.length();
+        if (reach < 1.0E-6D || reach > 4.5D) return false;
+        RayTraceResult hit = bot.getWorld().rayTraceBlocks(eye, ray.multiply(1.0D / reach),
+                reach + 0.01D, FluidCollisionMode.ALWAYS, true);
+        if (hit == null || !support.equals(hit.getHitBlock()) || hit.getHitBlockFace() != BlockFace.UP) return false;
+
         BlockState original = target.getState();
         recordPlacedBlock(original);
+        nativeBot.face(placement, 180.0F);
         holdItem(lavaSlot);
         bot.swingMainHand();
         target.setType(Material.LAVA, false);

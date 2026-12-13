@@ -50,6 +50,7 @@ public class Snapshot {
     private int wTapAttempts;
     private int wTapSuccesses;
     private double regen;
+    private Double rating;
 
     private long createdAt;
 

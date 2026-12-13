@@ -105,4 +105,6 @@ public interface ConfigService extends Service {
 
     FileConfiguration getAutoClickConfig();
 
+    FileConfiguration getRatingConfig();
+
 }

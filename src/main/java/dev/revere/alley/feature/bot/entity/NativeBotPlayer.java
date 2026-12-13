@@ -47,6 +47,7 @@ public final class NativeBotPlayer {
     private final Field jumpingInput;
     private final Constructor<?> inputConstructor;
     private final Method setLastClientInput;
+    private final BotNavigation navigation = new BotNavigation();
     private boolean removed;
 
     private NativeBotPlayer(Object handle, Object level, Object playerList, Object connection,
@@ -283,6 +284,18 @@ public final class NativeBotPlayer {
     }
 
     public void moveToward(Location target, double speed, double minimumDistance, double strafe) {
+        if (player.isOnGround()) {
+            Location waypoint = navigation.next(player.getLocation(), target, Bukkit.getCurrentTick());
+            if (waypoint == null) {
+                clearMovementInput();
+                return;
+            }
+            if (waypoint != target) {
+                target = waypoint;
+                minimumDistance = 0.0D;
+                strafe = 0.0D;
+            }
+        }
         Vector delta = target.toVector().subtract(player.getLocation().toVector()).setY(0.0D);
         double distance = delta.length();
         if (distance < 1.0E-6D) {
@@ -352,8 +365,11 @@ public final class NativeBotPlayer {
 
     private boolean shouldJump(Vector direction) {
         if (direction.lengthSquared() < 1.0E-8D) return false;
-        Location ahead = player.getLocation().add(direction.clone().multiply(0.65D));
-        return !ahead.getBlock().isPassable() && ahead.clone().add(0.0D, 1.0D, 0.0D).getBlock().isPassable();
+        Location ahead = player.getLocation().add(direction.clone().normalize().multiply(0.65D));
+        return !ahead.getBlock().isPassable()
+                && ahead.clone().add(0.0D, 1.0D, 0.0D).getBlock().isPassable()
+                && ahead.clone().add(0.0D, 2.0D, 0.0D).getBlock().isPassable()
+                && player.getLocation().add(0.0D, 2.0D, 0.0D).getBlock().isPassable();
     }
 
     private void setMovementInput(float lateral, float forward, boolean jumping) {

@@ -1,5 +1,7 @@
 package dev.revere.alley.feature.hotbar.internal;
 
+import dev.revere.alley.feature.duel.DuelRematchService;
+
 import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.bootstrap.AlleyContext;
 import dev.revere.alley.bootstrap.annotation.Service;
@@ -223,11 +225,7 @@ public class HotbarServiceImpl implements HotbarService {
                 .getService(dev.revere.alley.feature.staff.StaffModeManager.class).isStaff(player)) {
             return;
         }
-        // Hotbar application is authoritative: clear every slot. The Play Again paper
-        // is only protected while the player is still in the arena (PlayerUtil.reset),
-        // so lobby-style hotbars can overwrite it once the player has returned.
-        // 应用hotbar即全量清空。纸张仅在玩家仍处于竞技场时受到保护（PlayerUtil.reset），
-        // 返回大厅后即可被大厅hotbar覆盖。
+        // Rebuild every slot, then restore any current duel rematch gem in lobby slot 3.
         for (int i = 0; i < 36; i++) {
             player.getInventory().setItem(i, null);
         }
@@ -266,6 +264,9 @@ public class HotbarServiceImpl implements HotbarService {
             player.getInventory().setItem(item.getTypeData().get(type.ordinal()).getSlot(), itemStack);
         }
 
+        if (type == HotbarType.LOBBY) {
+            AlleyPlugin.getInstance().getService(DuelRematchService.class).restoreLobbyItem(player);
+        }
         AlleyPlugin.getInstance().getServer().getScheduler().runTaskLater(AlleyPlugin.getInstance(), player::updateInventory, 1L);
     }
 

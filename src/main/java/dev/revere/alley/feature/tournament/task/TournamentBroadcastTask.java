@@ -1,6 +1,7 @@
 package dev.revere.alley.feature.tournament.task;
 
 import dev.revere.alley.common.text.CC;
+import dev.revere.alley.common.text.HostedGameAnnouncement;
 import dev.revere.alley.feature.tournament.model.Tournament;
 import dev.revere.alley.feature.tournament.model.TournamentParticipant;
 import dev.revere.alley.feature.tournament.model.TournamentState;
@@ -60,18 +61,6 @@ public class TournamentBroadcastTask implements Runnable {
             lastProgressBroadcast = now;
         }
 
-        TextComponent title =
-                new TextComponent(
-                        CC.translate("&6&lTournament &7(" + tournament.getDisplayName() + ")"));
-
-        TextComponent typeComponent =
-                new TextComponent(
-                        CC.translate("&6│ &fKit: &6" + tournament.getKit().getDisplayName()));
-
-        TextComponent hostComponent =
-                new TextComponent(
-                        CC.translate("&6│ &fHosted By: &6" + tournament.getHostName()));
-
         int currentPlayers =
                 (state == TournamentState.WAITING || state == TournamentState.STARTING)
                         ? tournament.getWaitingPool().stream()
@@ -82,10 +71,6 @@ public class TournamentBroadcastTask implements Runnable {
                         .sum();
 
         int maxPlayers = tournament.getMaxTeams() * tournament.getTeamSize();
-        TextComponent playersComponent =
-                new TextComponent(
-                        CC.translate("&6│ &fPlayers: &6" + currentPlayers + "/" + maxPlayers));
-
         String status;
         switch (state) {
             case STARTING:
@@ -100,23 +85,15 @@ public class TournamentBroadcastTask implements Runnable {
             default:
                 status = " &7Waiting for players...";
         }
-        TextComponent statusComponent = new TextComponent(CC.translate(status));
-
-        StringBuilder hoverText = new StringBuilder(CC.translate("&6&lJoined Players:\n"));
         List<String> playerNames = tournament.getWaitingPool().stream()
                 .flatMap(participant -> participant.getOnlinePlayers().stream())
                 .map(Player::getName)
                 .collect(Collectors.toList());
 
-        if (playerNames.isEmpty()) {
-            hoverText.append(CC.translate("&7No one has joined yet."));
-        } else {
-            hoverText.append(CC.translate("&e" + String.join(", ", playerNames)));
-        }
-
-        playersComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new BaseComponent[]{
-                new TextComponent(hoverText.toString())
-        }));
+        HostedGameAnnouncement card = new HostedGameAnnouncement(
+                "&6&lTournament &7(" + tournament.getDisplayName() + ")",
+                tournament.getKit().getDisplayName(), tournament.getHostName(),
+                currentPlayers, maxPlayers, status, playerNames);
 
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             boolean alreadyJoined = tournament.getWaitingPool().stream()
@@ -124,21 +101,8 @@ public class TournamentBroadcastTask implements Runnable {
 
             TextComponent actionComponent;
             if (state == TournamentState.WAITING || state == TournamentState.STARTING) {
-                actionComponent =
-                        new TextComponent(
-                                CC.translate(alreadyJoined ? " &a&lJOINED" : " &a&l(Click to Join)"));
-
-                if (alreadyJoined) {
-                    actionComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new BaseComponent[]{
-                            new TextComponent(CC.translate("&aYou have already joined this tournament."))
-                    }));
-                } else {
-                    actionComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new BaseComponent[]{
-                            new TextComponent(CC.translate("&aClick here to join the tournament!"))
-                    }));
-                    actionComponent.setClickEvent(new ClickEvent(
-                            ClickEvent.Action.RUN_COMMAND, "/tournament join " + tournament.getNumericId()));
-                }
+                actionComponent = HostedGameAnnouncement.joinAction(alreadyJoined, "tournament",
+                        "/tournament join " + tournament.getNumericId());
             } else {
                 actionComponent = new TextComponent(CC.translate(" &a&l(Click to View)"));
                 actionComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new BaseComponent[]{
@@ -148,14 +112,7 @@ public class TournamentBroadcastTask implements Runnable {
                         ClickEvent.Action.RUN_COMMAND, "/tournament info " + tournament.getNumericId()));
             }
 
-            viewer.sendMessage("");
-            viewer.spigot().sendMessage(title);
-            viewer.spigot().sendMessage(typeComponent);
-            viewer.spigot().sendMessage(hostComponent);
-            viewer.spigot().sendMessage(playersComponent);
-            viewer.spigot().sendMessage(statusComponent);
-            viewer.spigot().sendMessage(actionComponent);
-            viewer.sendMessage("");
+            card.sendTo(viewer, actionComponent);
         }
     }
 }

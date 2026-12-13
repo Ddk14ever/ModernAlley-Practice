@@ -15,8 +15,10 @@ import dev.revere.alley.feature.arena.ArenaService;
 import dev.revere.alley.feature.arena.internal.types.StandAloneArena;
 import dev.revere.alley.feature.duel.DuelRequest;
 import dev.revere.alley.feature.duel.DuelRequestService;
+import dev.revere.alley.feature.duel.DuelRematchService;
 import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.feature.match.MatchService;
+import dev.revere.alley.feature.match.Match;
 import dev.revere.alley.feature.match.model.GameParticipant;
 import dev.revere.alley.feature.match.model.TeamGameParticipant;
 import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
@@ -32,6 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * @author Emmy
@@ -80,8 +83,39 @@ public class DuelRequestServiceImpl implements DuelRequestService {
 
     @Override
     public void createAndSendRequest(Player sender, Player initialTarget, Kit kit, @Nullable Arena arena) {
+        createAndSendRequest(sender, initialTarget, kit, arena, null);
+    }
+
+    @Override
+    public void createAndSendRematchRequest(Player sender, Player target, Kit kit, UUID rematchToken) {
+        if (rematchToken == null) return;
+        createAndSendRequest(sender, target, kit, null, rematchToken);
+    }
+
+    private void createAndSendRequest(Player sender, Player initialTarget, Kit kit, @Nullable Arena arena, UUID rematchToken) {
+        if (sender == null || initialTarget == null || !sender.isOnline() || !initialTarget.isOnline()) return;
         Profile senderProfile = this.profileService.getProfile(sender.getUniqueId());
         Profile initialTargetProfile = this.profileService.getProfile(initialTarget.getUniqueId());
+        if (senderProfile == null || initialTargetProfile == null) return;
+        if (kit == null || !kit.isEnabled()) {
+            sender.sendMessage(CC.translate("&cThat kit is no longer available."));
+            return;
+        }
+        if (!this.serverService.isQueueingAllowed()) {
+            sender.sendMessage(this.localeService.getString(GlobalMessagesLocaleImpl.QUEUE_TEMPORARILY_DISABLED));
+            return;
+        }
+        if (!initialTargetProfile.getProfileData().getSettingData().isReceiveDuelRequestsEnabled()) {
+            sender.sendMessage(this.localeService.getString(GlobalMessagesLocaleImpl.ERROR_DUEL_REQUESTS_REQUESTS_DISABLED_PLAYER)
+                    .replace("{name-color}", String.valueOf(initialTargetProfile.getNameColor()))
+                    .replace("{player}", initialTarget.getName()));
+            return;
+        }
+        if (rematchToken != null && !AlleyPlugin.getInstance().getService(DuelRematchService.class)
+                .canRematch(sender, initialTarget, kit, rematchToken)) {
+            sender.sendMessage(CC.translate("&cThat rematch is no longer available."));
+            return;
+        }
 
         Party senderParty = senderProfile.getParty();
         Party targetParty = initialTargetProfile.getParty();
@@ -95,11 +129,12 @@ public class DuelRequestServiceImpl implements DuelRequestService {
             finalTarget = initialTarget;
         }
 
-        if (isRequestInvalid(sender, senderProfile, finalTarget, isPartyDuel)) {
+        if (isRequestInvalid(sender, senderProfile, finalTarget, isPartyDuel, rematchToken != null)) {
             return;
         }
 
-        Arena finalArena = arena != null ? arena : this.arenaService.getRandomArena(kit);
+        // Requests refer to templates. Allocate a temporary arena only on acceptance.
+        Arena finalArena = arena != null ? arena : selectArenaTemplate(kit);
         if (finalArena instanceof StandAloneArena && ((StandAloneArena) finalArena).getOriginalArenaName() != null) {
             finalArena = this.arenaService.getArenaByName(((StandAloneArena) finalArena).getOriginalArenaName());
         }
@@ -110,6 +145,7 @@ public class DuelRequestServiceImpl implements DuelRequestService {
         }
 
         DuelRequest duelRequest = new DuelRequest(sender, finalTarget, kit, finalArena, isPartyDuel);
+        duelRequest.setRematchToken(rematchToken);
         this.addDuelRequest(duelRequest);
 
         String arenaDisplayName = finalArena.getDisplayName();
@@ -134,6 +170,15 @@ public class DuelRequestServiceImpl implements DuelRequestService {
         }
 
         this.sendInvite(sender, finalTarget, kit, finalArena, isPartyDuel);
+    }
+
+    private Arena selectArenaTemplate(Kit kit) {
+        List<Arena> candidates = this.arenaService.getArenas().stream()
+                .filter(Arena::isEnabled)
+                .filter(arena -> arena.getKits().contains(kit.getName()))
+                .filter(arena -> !(arena instanceof StandAloneArena standalone && standalone.isSkyWarsArena()))
+                .toList();
+        return candidates.isEmpty() ? null : candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()));
     }
 
     @Override
@@ -184,8 +229,8 @@ public class DuelRequestServiceImpl implements DuelRequestService {
 
             boolean isTeamMatch = (!participantA.getPlayers().isEmpty() || !participantB.getPlayers().isEmpty());
 
-            this.matchService.createAndStartMatch(
-                    duelRequest.getKit(), this.arenaService.selectArenaWithPotentialTemporaryCopy(duelRequest.getArena()), participantA, participantB, isTeamMatch, false, false
+            this.matchService.createAndStartDuel(
+                    duelRequest.getKit(), this.arenaService.selectArenaWithPotentialTemporaryCopy(duelRequest.getArena()), participantA, participantB, isTeamMatch
             );
 
         } else {
@@ -195,9 +240,13 @@ public class DuelRequestServiceImpl implements DuelRequestService {
             GameParticipant<MatchGamePlayer> participantA = new GameParticipant<>(playerA);
             GameParticipant<MatchGamePlayer> participantB = new GameParticipant<>(playerB);
 
-            this.matchService.createAndStartMatch(
-                    duelRequest.getKit(), this.arenaService.selectArenaWithPotentialTemporaryCopy(duelRequest.getArena()), participantA, participantB, false, false, false
-            );
+            Arena arena = this.arenaService.selectArenaWithPotentialTemporaryCopy(duelRequest.getArena());
+            if (arena == null) return;
+            if (duelRequest.getRematchToken() != null && !AlleyPlugin.getInstance()
+                    .getService(DuelRematchService.class).releaseForAcceptance(duelRequest)) return;
+            Match match = this.matchService.createAndStartDuel(duelRequest.getKit(), arena, participantA, participantB, false);
+            if (match == null) return;
+            AlleyPlugin.getInstance().getService(DuelRematchService.class).clearForMatch(match);
         }
         this.removeDuelRequest(duelRequest);
     }
@@ -205,7 +254,8 @@ public class DuelRequestServiceImpl implements DuelRequestService {
     @Override
     public DuelRequest getDuelRequest(Player sender, Player target) {
         for (DuelRequest duelRequest : this.duelRequests) {
-            if (duelRequest.getSender().equals(sender) && duelRequest.getTarget().equals(target) || (duelRequest.getSender().equals(target) && duelRequest.getTarget().equals(sender))) {
+            if (!duelRequest.hasExpired() && ((duelRequest.getSender().equals(sender) && duelRequest.getTarget().equals(target))
+                    || (duelRequest.getSender().equals(target) && duelRequest.getTarget().equals(sender)))) {
                 return duelRequest;
             }
         }
@@ -221,7 +271,7 @@ public class DuelRequestServiceImpl implements DuelRequestService {
      * @return true if the request is invalid, false otherwise.
      *         如果请求无效返回true，否则返回false。
      */
-    private boolean isRequestInvalid(Player sender, Profile senderProfile, Player finalTarget, boolean isPartyDuel) {
+    private boolean isRequestInvalid(Player sender, Profile senderProfile, Player finalTarget, boolean isPartyDuel, boolean rematch) {
         if (finalTarget == null) {
             sender.sendMessage(this.localeService.getString(GlobalMessagesLocaleImpl.ERROR_INVALID_PLAYER));
             return true;
@@ -232,13 +282,13 @@ public class DuelRequestServiceImpl implements DuelRequestService {
             return true;
         }
 
-        if (senderProfile.getState() != ProfileState.LOBBY) {
+        if (!rematch && senderProfile.getState() != ProfileState.LOBBY) {
             sender.sendMessage(this.localeService.getString(GlobalMessagesLocaleImpl.ERROR_YOU_MUST_BE_IN_LOBBY));
             return true;
         }
 
         Profile finalTargetProfile = this.profileService.getProfile(finalTarget.getUniqueId());
-        if (finalTargetProfile.getState() != ProfileState.LOBBY) {
+        if (!rematch && finalTargetProfile.getState() != ProfileState.LOBBY) {
             sender.sendMessage(this.localeService.getString(GlobalMessagesLocaleImpl.ERROR_PLAYER_IS_BUSY)
                     .replace("{name-color}", String.valueOf(finalTargetProfile.getNameColor()))
                     .replace("{player}", finalTarget.getName())
@@ -333,15 +383,32 @@ public class DuelRequestServiceImpl implements DuelRequestService {
      *         如果请求有效返回true，否则返回false
      */
     private boolean isValidAcceptRequest(DuelRequest duelRequest) {
-        if (duelRequest.getSender() == null || duelRequest.getTarget() == null) {
+        if (duelRequest == null || !this.duelRequests.contains(duelRequest)
+                || duelRequest.getSender() == null || duelRequest.getTarget() == null
+                || !duelRequest.getSender().isOnline() || !duelRequest.getTarget().isOnline()) {
             return false;
         }
 
         if (!this.serverService.isQueueingAllowed()) {
+            duelRequest.getTarget().sendMessage(this.localeService.getString(GlobalMessagesLocaleImpl.QUEUE_TEMPORARILY_DISABLED));
             return false;
         }
 
-        if (duelRequest.hasExpired()) return false;
+        if (duelRequest.hasExpired()) {
+            duelRequest.getTarget().sendMessage(this.localeService.getString(GlobalMessagesLocaleImpl.ERROR_DUEL_REQUESTS_EXPIRED));
+            return false;
+        }
+        if (duelRequest.getKit() == null || !duelRequest.getKit().isEnabled() || duelRequest.getArena() == null) return false;
+        if (this.arenaService.getArenaByName(duelRequest.getArena().getName()) != duelRequest.getArena()
+                || !duelRequest.getArena().isEnabled()
+                || !duelRequest.getArena().getKits().contains(duelRequest.getKit().getName())) {
+            duelRequest.getTarget().sendMessage(this.localeService.getString(GlobalMessagesLocaleImpl.ERROR_DUEL_REQUESTS_NO_ARENA));
+            return false;
+        }
+        if (duelRequest.getRematchToken() != null) {
+            return AlleyPlugin.getInstance().getService(DuelRematchService.class).canRematch(
+                    duelRequest.getSender(), duelRequest.getTarget(), duelRequest.getKit(), duelRequest.getRematchToken());
+        }
 
         Profile profile = this.profileService.getProfile(duelRequest.getSender().getUniqueId());
         if (profile.getState() != ProfileState.LOBBY) {
@@ -391,6 +458,9 @@ public class DuelRequestServiceImpl implements DuelRequestService {
      */
     public void addDuelRequest(DuelRequest duelRequest) {
         this.duelRequests.add(duelRequest);
+        if (duelRequest.getRematchToken() != null) {
+            AlleyPlugin.getInstance().getService(DuelRematchService.class).refreshItem(duelRequest.getTarget());
+        }
     }
 
     /**
@@ -402,5 +472,8 @@ public class DuelRequestServiceImpl implements DuelRequestService {
      */
     public void removeDuelRequest(DuelRequest duelRequest) {
         this.duelRequests.remove(duelRequest);
+        if (duelRequest.getRematchToken() != null) {
+            AlleyPlugin.getInstance().getService(DuelRematchService.class).refreshItem(duelRequest.getTarget());
+        }
     }
 }

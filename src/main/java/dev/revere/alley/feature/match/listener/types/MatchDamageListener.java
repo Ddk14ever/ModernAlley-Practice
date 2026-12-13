@@ -18,6 +18,7 @@ import dev.revere.alley.feature.kit.setting.types.visual.KitSettingHealthBar;
 import dev.revere.alley.feature.knockback.KnockbackManager;
 import dev.revere.alley.feature.match.Match;
 import dev.revere.alley.feature.match.MatchState;
+import dev.revere.alley.feature.match.rating.MatchRatingDamageTracker;
 import dev.revere.alley.feature.match.utility.MatchRespawnHealth;
 import org.bukkit.GameMode;
 import dev.revere.alley.feature.event.skywars.SkyWarsMatch;
@@ -44,6 +45,9 @@ import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityRegainHealthEvent;
 import org.bukkit.event.player.PlayerToggleSprintEvent;
 
+import java.util.Map;
+import java.util.WeakHashMap;
+
 /**
  * Match damage listener for handling damage events during matches.
  * 比赛伤害监听器，用于处理比赛期间的伤害事件。
@@ -52,6 +56,9 @@ import org.bukkit.event.player.PlayerToggleSprintEvent;
  * @since 08/02/2025
  */
 public class MatchDamageListener implements Listener {
+    // Knockback may stop sprinting during MONITOR. Keep the state at the actual attack for W-tap statistics.
+    private static final Map<EntityDamageByEntityEvent, Boolean> SPRINT_AT_ATTACK = new WeakHashMap<>();
+
     @EventHandler
     private void onEntityDamage(EntityDamageEvent event) {
         if (!(event.getEntity() instanceof Player)) return;
@@ -206,7 +213,6 @@ public class MatchDamageListener implements Listener {
 
         Player damaged = (Player) event.getEntity();
         Player attacker = CombatAttribution.getAttacker(event);
-        boolean isMelee = event.getDamager() instanceof Player;
         if (attacker == null) {
             return;
         }
@@ -263,113 +269,105 @@ public class MatchDamageListener implements Listener {
                 event.setCancelled(true);
                 return;
             }
-
-            // A higher hit inside the legacy hurt window only
-            // contributes its damage delta. It is not a new Boxing/combo hit.
-            KnockbackManager knockbackManager = AlleyPlugin.getInstance()
-                    .getService(KnockbackManager.class);
-            if (knockbackManager.wasInsideHurtResistanceWindow(damaged)) return;
-
-            if (!attacker.getUniqueId().equals(damaged.getUniqueId())) {
-                // Fishing rod hits are marked with a scoreboard tag — skip hit counting
-                boolean isRodHit = damaged.getScoreboardTags().contains("alley_rod");
-                if (isRodHit) {
-                    damaged.removeScoreboardTag("alley_rod");
-                }
-
-                // Only count melee left-click attacks as hits; exclude projectiles (rod/snowball/egg/bow)
-                if (isMelee && !isRodHit) {
-                    var attackerData = attackerProfile.getMatch().getGamePlayer(attacker).getData();
-                    attackerData.handleAttack();
-                    if (knockbackManager.isLegacyKnockback(attacker)) {
-                        var result = knockbackManager.recordLegacyMeleeHit(attacker);
-                        attackerData.handleLegacyWTap(result.attempt(), result.success());
-                    } else {
-                        // Default keeps the original Bukkit sprint-event statistic.
-                        attackerData.handleWTap(attacker.isSprinting());
-                    }
-                }
-                damagedProfile.getMatch().getGamePlayer(damaged).getData().resetCombo();
-
-                GameParticipant<MatchGamePlayer> participant = match.getParticipant(attacker);
-                GameParticipant<MatchGamePlayer> opponent = match.getParticipant(damaged);
-
-                if (participant != null && opponent != null) {
-                    // Only count melee hits — projectiles (egg/snowball/bow)
-                    // should not advance the boxing hit counter
-                    if (isMelee && !isRodHit) {
-                        participant.setTeamHits(participant.getTeamHits() + 1);
-                    }
-
-                    if (match.getKit().isSettingEnabled(KitSettingBowShotIndicator.class) && event.getDamager() instanceof Arrow) {
-                        double finalHealth = damaged.getHealth() - event.getFinalDamage();
-                        finalHealth = Math.max(0, finalHealth);
-
-                        if (finalHealth > 0) {
-                            attacker.sendMessage(CC.translate(AlleyPlugin.getInstance().getService(CoreAdapter.class).getCore().getPlayerColor(damaged) + damaged.getName() + " &7&l" + Symbol.ARROW_R + " &6" + String.format("%.1f", finalHealth) + " &c" + Symbol.HEART));
-                        }
-                    }
-
-                    if (match.getKit().isSettingEnabled(KitSettingBoxing.class)) {
-                        int lowestPlayerCount = match.getParticipants().stream()
-                                .mapToInt(p -> p.getPlayers().size())
-                                .filter(size -> size > 0)
-                                .min()
-                                .orElse(1);
-
-                        int requiredHits = lowestPlayerCount * 100;
-
-                        if (participant.getTeamHits() >= requiredHits) {
-                            BotMatchSession botSession = AlleyPlugin.getInstance()
-                                    .getService(BotService.class).getSession(attacker);
-                            if (botSession == null) {
-                                botSession = AlleyPlugin.getInstance()
-                                        .getService(BotService.class).getSession(damaged);
-                            }
-
-                            if (botSession != null) {
-                                botSession.finish(attacker.getUniqueId().equals(botSession.getPlayerId()));
-                            } else {
-                                opponent.getPlayers().forEach(matchGamePlayer -> {
-                                    Player opponentPlayer = matchGamePlayer.getTeamPlayer();
-                                    if (opponentPlayer != null) {
-                                        match.handleDeath(opponentPlayer, EntityDamageEvent.DamageCause.ENTITY_ATTACK);
-                                    }
-                                });
-                            }
-                        }
-                    }
-                }
+            if (event.getDamager() instanceof Player
+                    && event.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK) {
+                SPRINT_AT_ATTACK.put(event, attacker.isSprinting());
             }
+        }
+    }
+
+    /** Records accepted hit statistics before either ordinary or synthetic death settlement. */
+    public static void recordCombatHit(Match match, EntityDamageByEntityEvent event) {
+        Boolean sprintAtAttack = SPRINT_AT_ATTACK.remove(event);
+        if (match == null || match.getState() != MatchState.RUNNING
+                || !(event.getEntity() instanceof Player damaged)) return;
+        Player attacker = CombatAttribution.getAttacker(event);
+        if (attacker == null || attacker.equals(damaged)
+                || match.getParticipant(attacker) == match.getParticipant(damaged)) return;
+        MatchGamePlayer attackingPlayer = match.getGamePlayer(attacker);
+        MatchGamePlayer defendingPlayer = match.getGamePlayer(damaged);
+        if (attackingPlayer == null || defendingPlayer == null
+                || attackingPlayer.isDead() || defendingPlayer.isDead()) return;
+
+        KnockbackManager knockbackManager = AlleyPlugin.getInstance().getService(KnockbackManager.class);
+        // Hurt-window supplements contribute damage only, without another hit, combo or W-tap.
+        if (knockbackManager.wasInsideHurtResistanceWindow(damaged)) return;
+        boolean rodHit = damaged.removeScoreboardTag("alley_rod");
+        boolean melee = event.getDamager() instanceof Player && !rodHit
+                && event.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK;
+        GameParticipant<MatchGamePlayer> participant = match.getParticipant(attacker);
+        GameParticipant<MatchGamePlayer> opponent = match.getParticipant(damaged);
+        if (melee) {
+            var attackerData = attackingPlayer.getData();
+            attackerData.handleAttack();
+            if (knockbackManager.isLegacyKnockback(attacker)) {
+                var result = knockbackManager.recordLegacyMeleeHit(attacker);
+                attackerData.handleLegacyWTap(result.attempt(), result.success());
+            } else {
+                attackerData.handleWTap(sprintAtAttack != null ? sprintAtAttack : attacker.isSprinting());
+            }
+            participant.setTeamHits(participant.getTeamHits() + 1);
+        }
+        defendingPlayer.getData().resetCombo();
+
+        if (match.getKit().isSettingEnabled(KitSettingBowShotIndicator.class) && event.getDamager() instanceof Arrow) {
+            double finalHealth = Math.max(0.0D, damaged.getHealth() - event.getFinalDamage());
+            if (finalHealth > 0.0D) {
+                attacker.sendMessage(CC.translate(AlleyPlugin.getInstance().getService(CoreAdapter.class).getCore()
+                        .getPlayerColor(damaged) + damaged.getName() + " &7&l" + Symbol.ARROW_R
+                        + " &6" + String.format("%.1f", finalHealth) + " &c" + Symbol.HEART));
+            }
+        }
+
+        if (!match.getKit().isSettingEnabled(KitSettingBoxing.class)) return;
+        int lowestPlayerCount = match.getParticipants().stream()
+                .mapToInt(side -> side.getPlayers().size()).filter(size -> size > 0).min().orElse(1);
+        if (participant.getTeamHits() < lowestPlayerCount * 100) return;
+
+        BotMatchSession botSession = AlleyPlugin.getInstance().getService(BotService.class).getSession(attacker);
+        if (botSession == null) botSession = AlleyPlugin.getInstance().getService(BotService.class).getSession(damaged);
+        if (botSession != null) {
+            botSession.finish(attacker.getUniqueId().equals(botSession.getPlayerId()));
+            return;
+        }
+        opponent.getPlayers().forEach(gamePlayer -> {
+            Player opponentPlayer = gamePlayer.getTeamPlayer();
+            if (opponentPlayer != null) match.handleDeath(opponentPlayer, EntityDamageEvent.DamageCause.ENTITY_ATTACK);
+        });
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    private void onCancelledAttack(EntityDamageByEntityEvent event) {
+        if (event.isCancelled()) SPRINT_AT_ATTACK.remove(event);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    private void onMatchDamageMonitor(EntityDamageEvent event) {
+        if (event instanceof EntityDamageByEntityEvent || !(event.getEntity() instanceof Player victim)) return;
+        Profile profile = AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(victim.getUniqueId());
+        if (profile != null && profile.getState() == ProfileState.PLAYING) {
+            MatchRatingDamageTracker.record(profile.getMatch(), event);
         }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     private void onEntityDamageByEntityMonitor(EntityDamageByEntityEvent event) {
-        if (event.getEntity() instanceof Player) {
-            Player attacker = CombatAttribution.getAttacker(event);
-            if (attacker == null) {
-                return;
-            }
+        if (!(event.getEntity() instanceof Player victim)) return;
+        Player attacker = CombatAttribution.getAttacker(event);
+        if (attacker == null) return;
+        Profile profile = AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(victim.getUniqueId());
+        if (profile == null || profile.getState() != ProfileState.PLAYING) return;
+        Match match = profile.getMatch();
+        if (match == null || match.getState() != MatchState.RUNNING) return;
 
-            Profile profile = AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(event.getEntity().getUniqueId());
-            if (profile.getState() == ProfileState.SPECTATING) {
-                event.setCancelled(true);
-                return;
-            }
+        MatchRatingDamageTracker.record(match, event);
+        if (AlleyPlugin.getInstance().getService(KnockbackManager.class).wasInsideHurtResistanceWindow(victim)) return;
+        AlleyPlugin.getInstance().getService(CombatService.class).setLastAttacker(victim, attacker);
+        recordCombatHit(match, event);
 
-            if (profile.getState() == ProfileState.PLAYING) {
-                Player player = (Player) event.getEntity();
-
-                if (AlleyPlugin.getInstance().getService(KnockbackManager.class)
-                        .wasInsideHurtResistanceWindow(player)) return;
-
-                AlleyPlugin.getInstance().getService(CombatService.class).setLastAttacker(player, attacker);
-
-                if (profile.getMatch().getKit().isSettingEnabled(KitSettingHealthBar.class)) {
-                    AlleyPlugin.getInstance().getService(ReflectionService.class).getReflectionService(ActionBarReflectionServiceImpl.class).visualizeTargetHealth(attacker, player);
-                }
-            }
+        if (match.getState() == MatchState.RUNNING && match.getKit().isSettingEnabled(KitSettingHealthBar.class)) {
+            AlleyPlugin.getInstance().getService(ReflectionService.class)
+                    .getReflectionService(ActionBarReflectionServiceImpl.class).visualizeTargetHealth(attacker, victim);
         }
     }
 

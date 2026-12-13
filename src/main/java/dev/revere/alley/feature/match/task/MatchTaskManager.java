@@ -11,6 +11,7 @@ import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.feature.kit.setting.types.mode.KitSettingRounds;
 import dev.revere.alley.feature.match.Match;
 import dev.revere.alley.feature.match.MatchState;
+import dev.revere.alley.feature.match.rating.MatchRatingEndReason;
 import dev.revere.alley.feature.match.internal.types.RoundsMatch;
 import org.bukkit.Sound;
 
@@ -117,6 +118,7 @@ public class MatchTaskManager {
             message.replaceAll(line -> line.replace("{time-limit}", formattedTime));
             message.forEach(line -> this.match.sendMessage(CC.translate(line)));
 
+            this.match.setRatingEndReason(MatchRatingEndReason.TIMEOUT);
             this.match.setState(MatchState.ENDING_MATCH);
             this.match.getRunnable().setStage(4);
 

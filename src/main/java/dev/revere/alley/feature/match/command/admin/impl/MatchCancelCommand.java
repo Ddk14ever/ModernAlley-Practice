@@ -5,6 +5,7 @@ import dev.revere.alley.core.profile.Profile;
 import dev.revere.alley.core.profile.ProfileService;
 import dev.revere.alley.core.profile.enums.ProfileState;
 import dev.revere.alley.feature.match.MatchState;
+import dev.revere.alley.feature.match.rating.MatchRatingEndReason;
 import dev.revere.alley.library.command.BaseCommand;
 import dev.revere.alley.library.command.CommandArgs;
 import dev.revere.alley.library.command.annotation.CommandData;
@@ -47,6 +48,7 @@ public class MatchCancelCommand extends BaseCommand {
             return;
         }
 
+        profile.getMatch().setRatingEndReason(MatchRatingEndReason.CANCELLED);
         profile.getMatch().handleRoundEnd();
         profile.getMatch().setState(MatchState.ENDING_MATCH);
         profile.getMatch().getRunnable().setStage(4);

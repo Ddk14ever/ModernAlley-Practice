@@ -3,7 +3,7 @@ package dev.revere.alley.feature.event.internal;
 import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.bootstrap.AlleyContext;
 import dev.revere.alley.bootstrap.annotation.Service;
-import dev.revere.alley.common.text.ClickableUtil;
+import dev.revere.alley.common.text.HostedGameAnnouncement;
 import dev.revere.alley.common.text.CC;
 import dev.revere.alley.core.config.ConfigService;
 import dev.revere.alley.core.profile.Profile;
@@ -33,7 +33,6 @@ import dev.revere.alley.feature.spawn.SpawnService;
 import org.bukkit.Bukkit;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
-import net.md_5.bungee.api.chat.TextComponent;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -575,19 +574,16 @@ public class EventServiceImpl implements EventService {
     }
 
     private void broadcastEventInvitation(HostedEvent event) {
-        Bukkit.broadcastMessage("");
-        Bukkit.broadcastMessage(CC.translate("&6&l" + event.getDisplayName() + " EVENT"));
-        Bukkit.broadcastMessage(CC.translate(" &fHosted by: &6" + event.getHostName()));
-        Bukkit.broadcastMessage(CC.translate(" &fKit: &6" + event.getKit().getDisplayName()));
-        TextComponent joinLine = new TextComponent(CC.translate(" &a/event join " + event.getNumericId() + " "));
-        joinLine.addExtra(ClickableUtil.createComponent(
-                "&a&l(Click to join)",
-                "/event join " + event.getNumericId(),
-                "&aClick to join this event."
-        ));
+        List<String> joinedNames = event.getOnlinePlayers().stream()
+                .map(Player::getName)
+                .collect(Collectors.toList());
+        HostedGameAnnouncement card = new HostedGameAnnouncement(
+                "&6&lEvent &7(" + event.getDisplayName() + ")",
+                event.getKit().getDisplayName(), event.getHostName(),
+                event.getParticipants().size(), event.getMaxPlayers(), " &7Starting...", joinedNames);
         for (Player player : Bukkit.getOnlinePlayers()) {
-            player.spigot().sendMessage(joinLine);
+            card.sendTo(player, HostedGameAnnouncement.joinAction(
+                    event.isParticipant(player.getUniqueId()), "event", "/event join " + event.getNumericId()));
         }
-        Bukkit.broadcastMessage("");
     }
 }

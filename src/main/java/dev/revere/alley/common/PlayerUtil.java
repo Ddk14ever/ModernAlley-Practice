@@ -11,6 +11,7 @@ import dev.revere.alley.feature.cosmetic.internal.repository.SuitRepository;
 import dev.revere.alley.feature.cosmetic.internal.repository.impl.suit.BaseSuit;
 import dev.revere.alley.feature.cosmetic.model.CosmeticType;
 import dev.revere.alley.feature.knockback.KnockbackManager;
+import dev.revere.alley.feature.duel.DuelRematchService;
 import lombok.experimental.UtilityClass;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
@@ -64,12 +65,10 @@ public class PlayerUtil {
 
         player.getInventory().setArmorContents(new ItemStack[4]);
 
-        // Clear the main inventory while keeping the Play Again paper handed out at
-        // match result, so it survives the return-to-lobby wipe.
-        // 清空主物品栏时保留对局结果阶段发放的"再来一局"纸，使其在返回大厅时不被清除。
+        // Keep replay paper or duel rematch gems through the return-to-lobby wipe.
         ItemStack[] contents = player.getInventory().getContents();
         for (int i = 0; i < contents.length; i++) {
-            if (!isPlayAgainPaper(contents[i])) {
+            if (!isPlayAgainPaper(contents[i]) && !DuelRematchService.isRematchItem(contents[i])) {
                 contents[i] = null;
             }
         }

@@ -2,6 +2,7 @@ package dev.revere.alley.feature.match.model.internal;
 
 import dev.revere.alley.feature.match.model.GamePlayer;
 import dev.revere.alley.feature.match.model.MatchGamePlayerData;
+import dev.revere.alley.feature.match.snapshot.Snapshot;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -17,6 +18,7 @@ import java.util.UUID;
 public class MatchGamePlayer extends GamePlayer {
     private final MatchGamePlayerData data;
     private int elo;
+    private Snapshot ratingSnapshot;
 
     /**
      * Constructor for the MatchGamePlayerImpl class.

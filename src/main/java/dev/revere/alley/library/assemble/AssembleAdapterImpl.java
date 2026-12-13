@@ -145,6 +145,11 @@ public class AssembleAdapterImpl implements AssembleAdapter {
             List<String> footer = this.configService.getScoreboardConfig().getStringList("scoreboard.footer-addition");
             footer.forEach(line -> lines.add(CC.translate(line)));
 
+            if (profile.getState() == ProfileState.TOURNAMENT_LOBBY
+                    || profile.getState() == ProfileState.PLAYING_EVENT) {
+                lines.add(CC.translate("&e&lClick Join"));
+            }
+
             lines.replaceAll(line -> line.replace("{sidebar}", this.getScoreboardLines(profile)));
             return lines;
         }

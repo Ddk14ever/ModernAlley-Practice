@@ -3,6 +3,7 @@ package dev.revere.alley.feature.match.utility;
 import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.common.text.ClickableUtil;
 import dev.revere.alley.common.text.CC;
+import dev.revere.alley.core.config.ConfigService;
 import dev.revere.alley.core.locale.LocaleService;
 import dev.revere.alley.core.locale.internal.impl.message.GameMessagesLocaleImpl;
 import dev.revere.alley.core.profile.Profile;
@@ -12,6 +13,7 @@ import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.feature.kit.setting.types.mode.*;
 import dev.revere.alley.feature.match.Match;
 import dev.revere.alley.feature.match.MatchState;
+import dev.revere.alley.feature.match.rating.MatchRatingResult;
 import dev.revere.alley.feature.match.model.GameParticipant;
 import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
 import dev.revere.alley.feature.queue.listener.PlayAgainListener;
@@ -161,6 +163,21 @@ public class MatchUtility {
                 match.sendMessage(CC.translate(line));
             }
         }
+
+        MatchRatingResult rating = match.getMatchRatingResult();
+        if (rating == null) return;
+
+        org.bukkit.configuration.file.FileConfiguration ratingConfig = AlleyPlugin.getInstance()
+                .getService(ConfigService.class).getRatingConfig();
+        if (!ratingConfig.getBoolean("match-rating.display.enabled", true)) return;
+
+        String ratingFormat = ratingConfig.getString("match-rating.display.format",
+                "&6Rating: &f{winner} &e{winner-rating} &7| &f{loser} &e{loser-rating}");
+        match.sendMessage(CC.translate(ratingFormat
+                .replace("{winner}", winnerName)
+                .replace("{loser}", loserName)
+                .replace("{winner-rating}", String.format(java.util.Locale.US, "%.2f", rating.getRating(winnerUuid)))
+                .replace("{loser-rating}", String.format(java.util.Locale.US, "%.2f", rating.getRating(loserUuid)))));
     }
 
     /**
@@ -259,7 +276,7 @@ public class MatchUtility {
      * Only normal unranked solo queues can be rejoined through this action.
      */
     public void sendPlayAgain(Match match) {
-        if (match == null || match.getKit() == null) return;
+        if (match == null || match.getKit() == null || match.isDirectDuel()) return;
 
         String botDifficulty = match.getBotDifficultyId();
         String command;

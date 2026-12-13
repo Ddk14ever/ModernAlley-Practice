@@ -47,11 +47,12 @@ public class NametagAdapter {
      *
      * @param view The view to compare against.
      *        要与之比较的视图。
-     * @return True if the prefix and suffix match.
-     *         如果前缀和后缀匹配则返回 true。
+     * @return True if the prefix, suffix and visibility match.
+     *         如果前缀、后缀和可见性匹配则返回 true。
      */
     public boolean represents(NametagView view) {
-        return this.prefix.equals(view.getPrefix()) && this.suffix.equals(view.getSuffix());
+        return this.prefix.equals(view.getPrefix()) && this.suffix.equals(view.getSuffix())
+                && this.visibility == view.getVisibility();
     }
 
     /**

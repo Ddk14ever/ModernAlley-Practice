@@ -186,10 +186,23 @@ public class MatchServiceImpl implements MatchService {
 
     @Override
     public void createAndStartMatch(Kit kit, Arena arena, GameParticipant<MatchGamePlayer> participantA, GameParticipant<MatchGamePlayer> participantB, boolean teamMatch, boolean affectStatistics, boolean isRanked) {
+        createAndStartMatch(kit, arena, participantA, participantB, teamMatch, affectStatistics, isRanked, false);
+    }
+
+    @Override
+    public Match createAndStartDuel(Kit kit, Arena arena, GameParticipant<MatchGamePlayer> participantA,
+                                    GameParticipant<MatchGamePlayer> participantB, boolean teamMatch) {
+        return createAndStartMatch(kit, arena, participantA, participantB, teamMatch, false, false, true);
+    }
+
+    private Match createAndStartMatch(Kit kit, Arena arena, GameParticipant<MatchGamePlayer> participantA,
+                                     GameParticipant<MatchGamePlayer> participantB, boolean teamMatch,
+                                     boolean affectStatistics, boolean isRanked, boolean directDuel) {
         Profile profileA = this.profileService.getProfile(participantA.getPlayers().get(0).getUuid());
         Profile profileB = this.profileService.getProfile(participantB.getPlayers().get(0).getUuid());
-        if (profileA.getMatch() != null || profileB.getMatch() != null) {
-            return;
+        if (arena == null || profileA == null || profileB == null
+                || profileA.getMatch() != null || profileB.getMatch() != null) {
+            return null;
         }
 
         Queue matchingQueue = this.queueService.getQueues().stream()
@@ -201,6 +214,7 @@ public class MatchServiceImpl implements MatchService {
 
         match.setTeamMatch(teamMatch);
         match.setAffectStatistics(affectStatistics);
+        match.setDirectDuel(directDuel);
 
         this.addMatch(match);
         startMatchWhenArenaReady(match);
@@ -216,6 +230,7 @@ public class MatchServiceImpl implements MatchService {
                 }
             }
         }
+        return match;
     }
 
     @Override

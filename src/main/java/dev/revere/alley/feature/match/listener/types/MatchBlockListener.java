@@ -26,6 +26,7 @@ import dev.revere.alley.feature.match.model.BaseRaiderRole;
 import dev.revere.alley.feature.match.model.GameParticipant;
 import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
 import org.bukkit.ChatColor;
+import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -33,9 +34,11 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Sign;
+import org.bukkit.block.data.Waterlogged;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.Event;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.*;
@@ -43,12 +46,20 @@ import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.player.PlayerBedEnterEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
+import org.bukkit.event.player.PlayerBucketEvent;
+import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.util.RayTraceResult;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 
@@ -60,10 +71,20 @@ import java.util.stream.Collectors;
  * @since 08/02/2025
  */
 public class MatchBlockListener implements Listener {
+    private final Map<UUID, Set<Location>> pendingBucketSyncs = new HashMap<>();
     private static final BlockFace[] FLUID_NEIGHBORS = {
             BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST,
             BlockFace.WEST, BlockFace.UP, BlockFace.DOWN
     };
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    private void onFluidHeightLimit(BlockFromToEvent event) {
+        Match match = findBuildMatchTracking(event.getBlock().getLocation());
+        if (match != null && match.getArena() instanceof StandAloneArena arena
+                && event.getToBlock().getY() > arena.getHeightLimit()) {
+            event.setCancelled(true);
+        }
+    }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBlockFromEvent(BlockFromToEvent event) {
@@ -122,37 +143,133 @@ public class MatchBlockListener implements Listener {
         });
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     private void onBucketEmpty(PlayerBucketEmptyEvent event) {
         Player player = event.getPlayer();
-        ProfileService profileService = AlleyPlugin.getInstance().getService(ProfileService.class);
-        Profile profile = profileService.getProfile(player.getUniqueId());
+        Profile profile = AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(player.getUniqueId());
         if (profile == null || profile.getMatch() == null) return;
-        if (profile.getMatch().getState() == MatchState.STARTING) {
+
+        Match match = profile.getMatch();
+        if (!canUseBucket(player, profile) || !canPlaceAt(player, match, event.getBlock())) {
             event.setCancelled(true);
             return;
         }
 
-        Match match = profile.getMatch();
-        if (profile.getState() != ProfileState.PLAYING
-                || match.getState() != MatchState.RUNNING
-                || !match.getKit().isSettingEnabled(KitSettingBuildImpl.class)) return;
-
-        Material liquid = event.getBucket() == Material.WATER_BUCKET ? Material.WATER
-                : event.getBucket() == Material.LAVA_BUCKET ? Material.LAVA : null;
-        if (liquid == null) return;
-
-        Block destination = event.getBlock();
-        BlockState originalState = destination.getState();
-        Location destinationLocation = destination.getLocation();
-        match.addBlockToBrokenBlocksMap(originalState, destinationLocation);
-        match.addBlockToPlacedBlocksMap(originalState, destinationLocation);
-        AlleyPlugin.getInstance().getServer().getScheduler().runTask(AlleyPlugin.getInstance(), () -> {
-            if (match.getState() == MatchState.RUNNING && destination.getType() == liquid) {
-                match.addBlockToPlacedBlocksMap(destination.getState(), destinationLocation);
-            } else {
-                match.removeBlockFromPlacedBlocksMap(originalState, destinationLocation);
+        if (match.getKit().isSettingEnabled(KitSettingRaiding.class)) {
+            GameParticipant<MatchGamePlayer> participant = match.getParticipant(player);
+            if (participant == null || participant.getLeader().getData().getRole() != BaseRaiderRole.TRAPPER) {
+                event.setCancelled(true);
             }
+        }
+        if (match instanceof HideAndSeekMatch hideAndSeek
+                && hideAndSeek.getGameEndTask() == null
+                && hideAndSeek.getParticipantA().containsPlayer(player.getUniqueId())) {
+            player.sendMessage(AlleyPlugin.getInstance().getService(LocaleService.class)
+                    .getString(GameMessagesLocaleImpl.MATCH_CANNOT_PLACE_BLOCKS_DURING_HIDING_PHASE));
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    private void onBucketFill(PlayerBucketFillEvent event) {
+        Profile profile = AlleyPlugin.getInstance().getService(ProfileService.class)
+                .getProfile(event.getPlayer().getUniqueId());
+        if (profile != null && profile.getMatch() != null && !canUseBucket(event.getPlayer(), profile)) {
+            event.setCancelled(true);
+        }
+    }
+
+    private boolean canUseBucket(Player player, Profile profile) {
+        Match match = profile.getMatch();
+        MatchGamePlayer gamePlayer = match.getFromAllGamePlayers(player);
+        return profile.getState() == ProfileState.PLAYING && match.getState() == MatchState.RUNNING
+                && match.getKit().isSettingEnabled(KitSettingBuildImpl.class)
+                && gamePlayer != null && !gamePlayer.isDead() && !gamePlayer.isEliminated();
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    private void afterBucketEmpty(PlayerBucketEmptyEvent event) {
+        afterBucketUse(event);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    private void afterBucketFill(PlayerBucketFillEvent event) {
+        afterBucketUse(event);
+    }
+
+    private void afterBucketUse(PlayerBucketEvent event) {
+        Player player = event.getPlayer();
+        Profile profile = AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(player.getUniqueId());
+        if (profile == null || profile.getMatch() == null) return;
+
+        // MONITOR observes the final cancellation result; never track rejected liquid.
+        if (!event.isCancelled() && canUseBucket(player, profile)) {
+            Match match = profile.getMatch();
+            Block destination = event.getBlock(); // Actual affected block, including waterlogging.
+            BlockState originalState = destination.getState();
+            Location location = destination.getLocation();
+            match.addBlockToBrokenBlocksMap(originalState, location);
+            match.addBlockToPlacedBlocksMap(originalState, location);
+            AlleyPlugin.getInstance().getServer().getScheduler().runTask(AlleyPlugin.getInstance(), () -> {
+                if (match.getState() != MatchState.RUNNING) return;
+                if (isFluidBlock(destination)) {
+                    match.addBlockToPlacedBlocksMap(destination.getState(), location);
+                } else {
+                    match.removeBlockFromPlacedBlocksMap(originalState, location);
+                }
+            });
+        }
+        resyncBucket(player, event.getBlock(), event.getBlockClicked());
+    }
+
+    /** Also catches attempts rejected before a bucket event (e.g. no server-side source). */
+    @EventHandler(priority = EventPriority.MONITOR)
+    private void afterBucketInteract(PlayerInteractEvent event) {
+        if (event.getAction() != Action.RIGHT_CLICK_AIR && event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+        if (!isBucket(event.getItem())) return;
+        Player player = event.getPlayer();
+        Profile profile = AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(player.getUniqueId());
+        if (profile == null || profile.getMatch() == null) return;
+
+        // Empty buckets ray trace sources; filled buckets ray trace solid targets.
+        RayTraceResult hit = player.rayTraceBlocks(6.0D, event.getItem().getType() == Material.BUCKET
+                ? FluidCollisionMode.SOURCE_ONLY : FluidCollisionMode.NEVER);
+        resyncBucket(player, event.getClickedBlock(), hit == null ? null : hit.getHitBlock());
+    }
+
+    private boolean isBucket(ItemStack item) {
+        return item != null && (item.getType() == Material.BUCKET
+                || (item.getType().name().endsWith("_BUCKET") && item.getType() != Material.MILK_BUCKET));
+    }
+
+    private boolean isFluidBlock(Block block) {
+        return block.isLiquid() || block.getType() == Material.POWDER_SNOW
+                || (block.getBlockData() instanceof Waterlogged waterlogged && waterlogged.isWaterlogged());
+    }
+
+    private void resyncBucket(Player player, Block affected, Block clicked) {
+        UUID uuid = player.getUniqueId();
+        boolean alreadyScheduled = this.pendingBucketSyncs.containsKey(uuid);
+        Set<Location> locations = this.pendingBucketSyncs.computeIfAbsent(uuid, ignored -> new LinkedHashSet<>());
+        for (Block center : new Block[]{affected, clicked}) {
+            if (center == null) continue;
+            locations.add(center.getLocation());
+            for (BlockFace face : FLUID_NEIGHBORS) {
+                locations.add(center.getRelative(face).getLocation());
+            }
+        }
+        if (alreadyScheduled) return;
+
+        // Read authoritative state next tick, after native bucket handling/rollback.
+        // Merge interact/fill/empty callbacks into one correction per player per tick.
+        AlleyPlugin.getInstance().getServer().getScheduler().runTask(AlleyPlugin.getInstance(), () -> {
+            Set<Location> pending = this.pendingBucketSyncs.remove(uuid);
+            if (!player.isOnline() || pending == null) return;
+            for (Location location : pending) {
+                if (!player.getWorld().equals(location.getWorld())) continue;
+                player.sendBlockChange(location, location.getBlock().getBlockData());
+            }
+            player.updateInventory();
         });
     }
 
@@ -438,6 +555,11 @@ public class MatchBlockListener implements Listener {
                     return;
                 }
 
+                if (!canPlaceAt(player, match, placedBlock)) {
+                    event.setCancelled(true);
+                    return;
+                }
+
                 if (match.getState() == MatchState.STARTING) {
                     if (match.getKit().isSettingEnabled(KitSettingBuildImpl.class)
                             && placedBlock.getType() == Material.TNT) {
@@ -449,26 +571,6 @@ public class MatchBlockListener implements Listener {
 
                 if (match.getState() == MatchState.ENDING_MATCH) event.setCancelled(true);
                 if (match.getState() == MatchState.RESTARTING_ROUND) event.setCancelled(true);
-
-                if (match.getArena() instanceof StandAloneArena) {
-                    StandAloneArena arena = (StandAloneArena) match.getArena();
-                    Location blockLocation = placedBlock.getLocation();
-
-                    if (blockLocation.getBlockY() > arena.getHeightLimit()) {
-                        player.sendMessage(localeService.getString(GameMessagesLocaleImpl.MATCH_CANNOT_PLACE_BLOCKS_ABOVE_HEIGHT_LIMIT));
-                        event.setCancelled(true);
-                        return;
-                    }
-
-                    //TODO: make this check configurable in settings config
-                    // 待办：将此检查改为可在设置配置中配置
-                    if ((arena.getTeam1Portal() != null && blockLocation.distance(arena.getTeam1Portal()) <= arena.getPortalRadius()) ||
-                            (arena.getTeam2Portal() != null && blockLocation.distance(arena.getTeam2Portal()) <= arena.getPortalRadius())) {
-                        player.sendMessage(localeService.getString(GameMessagesLocaleImpl.MATCH_CANNOT_BUILD_NEAR_PORTAL));
-                        event.setCancelled(true);
-                        return;
-                    }
-                }
 
                 if (match.getKit().isSettingEnabled(KitSettingBuildImpl.class)) {
                     if (match.getKit().isSettingEnabled(KitSettingRaiding.class)) {
@@ -506,6 +608,28 @@ public class MatchBlockListener implements Listener {
                 event.setCancelled(true);
                 break;
         }
+    }
+
+    /** Buckets and ordinary blocks must use the same destination bounds. */
+    private boolean canPlaceAt(Player player, Match match, Block destination) {
+        if (!(match.getArena() instanceof StandAloneArena arena)) return true;
+        LocaleService localeService = AlleyPlugin.getInstance().getService(LocaleService.class);
+        Location location = destination.getLocation();
+        if (location.getBlockY() > arena.getHeightLimit()) {
+            player.sendMessage(localeService.getString(GameMessagesLocaleImpl.MATCH_CANNOT_PLACE_BLOCKS_ABOVE_HEIGHT_LIMIT));
+            return false;
+        }
+        if (isNearPortal(location, arena.getTeam1Portal(), arena.getPortalRadius())
+                || isNearPortal(location, arena.getTeam2Portal(), arena.getPortalRadius())) {
+            player.sendMessage(localeService.getString(GameMessagesLocaleImpl.MATCH_CANNOT_BUILD_NEAR_PORTAL));
+            return false;
+        }
+        return true;
+    }
+
+    private boolean isNearPortal(Location location, Location portal, double radius) {
+        return portal != null && location.getWorld().equals(portal.getWorld())
+                && location.distanceSquared(portal) <= radius * radius;
     }
 
     @EventHandler
@@ -617,6 +741,12 @@ public class MatchBlockListener implements Listener {
             }
 
             if (ListenerUtil.isInteractiveBlock(event.getClickedBlock().getType())) {
+                if (isBucket(event.getItem())) {
+                    // Deny opening the block without also denying the bucket item.
+                    // Preserve any item denial already applied by another listener.
+                    event.setUseInteractedBlock(Event.Result.DENY);
+                    return;
+                }
                 event.setCancelled(true);
                 player.sendMessage(localeService.getString(GameMessagesLocaleImpl.MATCH_CANNOT_INTERACT_DURING_MATCH));
             }

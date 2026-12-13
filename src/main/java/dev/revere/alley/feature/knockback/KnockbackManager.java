@@ -369,7 +369,11 @@ public class KnockbackManager implements dev.revere.alley.bootstrap.lifecycle.Se
     public void attack(Player attacker, Entity target) {
         if (minemenClubCombat != null && (isMinemenClubKnockback(attacker)
                 || target instanceof Player victim && isMinemenClubKnockback(victim))) {
-            minemenClubCombat.attack(attacker, target);
+            try {
+                minemenClubCombat.attack(attacker, target);
+            } finally {
+                if (minemenClubListener != null) minemenClubListener.finishAttack(attacker, target);
+            }
         } else {
             attacker.attack(target);
         }

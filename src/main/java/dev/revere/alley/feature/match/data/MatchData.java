@@ -27,9 +27,13 @@ public abstract class MatchData {
      *              比赛发生的竞技场。
      */
     public MatchData(String kit, String arena) {
+        this(kit, arena, System.currentTimeMillis());
+    }
+
+    protected MatchData(String kit, String arena, long creationTime) {
         this.kit = kit;
         this.arena = arena;
-        this.creationTime = System.currentTimeMillis();
+        this.creationTime = creationTime;
         this.ranked = false;
     }
 }

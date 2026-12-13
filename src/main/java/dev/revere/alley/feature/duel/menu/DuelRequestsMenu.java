@@ -93,7 +93,8 @@ public class DuelRequestsMenu extends PaginatedMenu {
                 return;
             }
 
-            if (AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(player.getUniqueId()).getMatch() != null) {
+            if (this.duelRequest.getRematchToken() == null
+                    && AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(player.getUniqueId()).getMatch() != null) {
                 player.sendMessage(this.plugin.getService(LocaleService.class).getString(GlobalMessagesLocaleImpl.ERROR_YOU_ALREADY_PLAYING_MATCH));
                 return;
             }

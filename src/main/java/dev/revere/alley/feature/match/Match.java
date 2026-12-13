@@ -15,6 +15,7 @@ import dev.revere.alley.common.time.TimeUtil;
 import dev.revere.alley.core.locale.LocaleService;
 import dev.revere.alley.core.locale.internal.impl.message.GameMessagesLocaleImpl;
 import dev.revere.alley.core.profile.Profile;
+import dev.revere.alley.core.config.ConfigService;
 import dev.revere.alley.core.profile.ProfileService;
 import dev.revere.alley.core.profile.enums.ProfileState;
 import dev.revere.alley.feature.arena.Arena;
@@ -60,6 +61,8 @@ import dev.revere.alley.feature.match.listener.MatchListener;
 import dev.revere.alley.feature.match.model.GameParticipant;
 import dev.revere.alley.feature.match.model.GamePlayer;
 import dev.revere.alley.feature.match.model.MatchGamePlayerData;
+import dev.revere.alley.feature.match.rating.MatchRatingEndReason;
+import dev.revere.alley.feature.match.rating.MatchRatingResult;
 import dev.revere.alley.feature.match.model.TeamGameParticipant;
 import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
 import dev.revere.alley.feature.match.snapshot.Snapshot;
@@ -73,6 +76,7 @@ import dev.revere.alley.feature.match.utility.MatchRespawnHealth;
 import dev.revere.alley.feature.music.MusicService;
 import dev.revere.alley.feature.queue.Queue;
 import dev.revere.alley.feature.queue.listener.PlayAgainListener;
+import dev.revere.alley.feature.duel.DuelRematchService;
 import dev.revere.alley.feature.party.Party;
 import dev.revere.alley.feature.party.PartyService;
 import dev.revere.alley.feature.spawn.SpawnService;
@@ -130,6 +134,8 @@ public abstract class Match {
     private final java.util.Set<UUID> initializedPlayers = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private boolean teamMatch;
+    private boolean directDuel;
+    private UUID duelRematchToken;
     private boolean affectStatistics = true;
     private boolean deathFeedbackWarningLogged;
 
@@ -137,6 +143,8 @@ public abstract class Match {
     private MatchState state;
     private long startTime;
     private long endTime;
+    private MatchRatingEndReason ratingEndReason = MatchRatingEndReason.OTHER;
+    private MatchRatingResult matchRatingResult;
 
     /** Bot difficulty id for a Bot duel, captured while the session still exists. */
     private String botDifficultyId;
@@ -159,6 +167,13 @@ public abstract class Match {
         this.kit = Objects.requireNonNull(kit, "Kit cannot be null");
         this.arena = Objects.requireNonNull(arena, "Arena cannot be null");
         this.ranked = ranked;
+    }
+
+    public void setMatchRatingResult(MatchRatingResult result) {
+        this.matchRatingResult = result;
+        // Defeated players already have their inventory snapshot when rating is calculated.
+        this.snapshots.forEach(snapshot -> snapshot.setRating(
+                result == null ? null : result.getRating(snapshot.getUuid())));
     }
 
     public boolean isPartyMultiplayerMatch() {
@@ -258,6 +273,7 @@ public abstract class Match {
      * 通过设置状态、更新玩家资料并运行比赛任务来启动比赛。
      */
     public void startMatch() {
+        this.plugin.getService(DuelRematchService.class).clearForMatch(this);
         this.sendPlayerVersusPlayerMessage();
 
         this.state = MatchState.STARTING;
@@ -334,6 +350,7 @@ public abstract class Match {
         for (GameParticipant<MatchGamePlayer> participant : this.getParticipants()) {
             for (MatchGamePlayer gamePlayer : participant.getPlayers()) {
                 UUID uuid = gamePlayer.getUuid();
+                if (hasMovedToAnotherMatch(uuid)) continue;
                 Cooldown cooldown = cooldownService.getCooldown(uuid, CooldownType.ENDER_PEARL);
                 if (cooldown != null) {
                     cooldown.cancelCooldown();
@@ -399,6 +416,11 @@ public abstract class Match {
         String sub = musicName != null && !musicName.equalsIgnoreCase("None")
                 ? CC.translate("&d" + mvpName + "'s MVP Music: &e" + musicName)
                 : CC.translate("&d" + mvpName + "'s MVP Music: &7None");
+        String ratingSubtitle = this.matchRatingResult == null ? null : CC.translate(
+                this.plugin.getService(ConfigService.class).getRatingConfig()
+                        .getString("match-rating.display.mvp-subtitle", "&fRating: &6{rating} ※")
+                        .replace("{rating}", String.format(Locale.US, "%.2f",
+                                this.matchRatingResult.getRating(mvp.getUuid()))));
         int mvpKills = mostKills;
         Runnable titleAnnouncement = () -> onlinePlayers.stream()
                 .filter(Player::isOnline)
@@ -407,10 +429,23 @@ public abstract class Match {
                             .getProfile(player.getUniqueId());
                     boolean musicEnabled = recipientProfile == null
                             || recipientProfile.getProfileData().getSettingData().isMatchMvpMusicEnabled();
+                    String subtitle = musicEnabled ? sub : "";
+                    if (ratingSubtitle != null) subtitle = ratingSubtitle;
                     player.sendTitle(CC.translate("&6&lMVP: &e&l" + mvpName),
-                            musicEnabled ? sub : "", 10, 80, 10);
+                            subtitle, 10, 80, 10);
                     player.sendMessage(CC.translate("&6&lMVP &7| &e" + mvpName
                             + " &7with &f" + mvpKills + " &7kills!"));
+                    if (ratingSubtitle != null && musicEnabled) {
+                        this.plugin.getServer().getScheduler().runTaskLater(this.plugin, () -> {
+                            if (!player.isOnline() || this.hasMovedToAnotherMatch(player.getUniqueId())) return;
+                            Profile currentProfile = this.plugin.getService(ProfileService.class)
+                                    .getProfile(player.getUniqueId());
+                            if (currentProfile != null
+                                    && !currentProfile.getProfileData().getSettingData().isMatchMvpMusicEnabled()) return;
+
+                            player.sendTitle(null, sub, -1, -1, -1);
+                        }, 40L);
+                    }
                 });
 
         if (titleDelayTicks <= 0L) {
@@ -504,6 +539,8 @@ public abstract class Match {
                 .forEach(gamePlayer -> {
                     Player player = gamePlayer.getTeamPlayer();
                     if (player != null) {
+                        Profile profile = this.plugin.getService(ProfileService.class).getProfile(gamePlayer.getUuid());
+                        if (profile != null && profile.getMatch() != this) return;
                         // Clean up legacy combat state when match ends
                         MatchServiceImpl matchServiceImpl = (MatchServiceImpl) this.plugin.getService(MatchService.class);
                         if (matchServiceImpl.getLegacyCombatService() != null) {
@@ -563,7 +600,8 @@ public abstract class Match {
         org.bukkit.Bukkit.getScheduler().runTaskLater(this.plugin, () -> {
             Profile delayedProfile = this.plugin.getService(ProfileService.class).getProfile(player.getUniqueId());
             if (delayedProfile == null || delayedProfile.getMatch() != null
-                    || delayedProfile.getState() == ProfileState.WAITING) {
+                    || (delayedProfile.getState() != ProfileState.LOBBY
+                    && delayedProfile.getState() != ProfileState.PLAYING_EVENT)) {
                 return;
             }
             this.teleportPlayerToSpawn(player);
@@ -588,7 +626,11 @@ public abstract class Match {
                 if ((!botMatch || botDifficultyId != null) && currentParty == null
                         && currentProfile.getQueueProfile() == null
                         && !PlayAgainListener.isPlayAgainPending(player)) {
-                    player.getInventory().setItem(3, createPlayAgainItem(botDifficultyId));
+                    if (this.isDirectDuel()) {
+                        this.plugin.getService(DuelRematchService.class).giveItem(this, player, 3);
+                    } else {
+                        player.getInventory().setItem(3, createPlayAgainItem(botDifficultyId));
+                    }
                 }
             } catch (Exception ignored) {}
         }, 50L);
@@ -748,6 +790,7 @@ public abstract class Match {
                 .flatMap(participant -> participant.getPlayers().stream())
                 .map(MatchGamePlayer::getTeamPlayer)
                 .filter(Objects::nonNull)
+                .filter(player -> !hasMovedToAnotherMatch(player.getUniqueId()))
                 .forEach(player -> {
                     Scoreboard scoreboard = player.getScoreboard();
                     Objective objective = scoreboard.getObjective("showhealth");
@@ -755,6 +798,12 @@ public abstract class Match {
                         objective.unregister();
                     }
                 });
+    }
+
+    private boolean hasMovedToAnotherMatch(UUID uuid) {
+        Profile profile = this.plugin.getService(ProfileService.class).getProfile(uuid);
+        return profile != null && ((profile.getMatch() != null && profile.getMatch() != this)
+                || profile.getFfaMatch() != null);
     }
 
     private void cleanupTasks() {
@@ -847,6 +896,10 @@ public abstract class Match {
             return;
         }
 
+        if (!gamePlayer.isDead() && !(this instanceof RoundsMatch)) {
+            gamePlayer.getData().incrementDeaths();
+        }
+
         this.playDeathFeedback(player, null);
         MatchListener.blockDeadPlayerPickup(player);
 
@@ -873,8 +926,7 @@ public abstract class Match {
             if (killer != null) {
                 this.handleDeathEffects(player, killer);
             }
-            this.setupSpectatorProfile(player);
-            this.plugin.getServer().getScheduler().runTaskLater(this.plugin, () -> this.addSpectator(player), 1L);
+            this.becomeDeathSpectator(player);
             return;
         }
 
@@ -936,7 +988,18 @@ public abstract class Match {
             return false;
         }
 
-        boolean finalHit = victim != null && killer != null && this.willEndMatchAfterRoundEnd(victim);
+        boolean matchEndsAfterRound = victim != null && this.willEndMatchAfterRoundEnd(victim);
+        boolean finalHit = matchEndsAfterRound && killer != null;
+        if (matchEndsAfterRound) {
+            MatchGamePlayer victimGamePlayer = this.getFromAllGamePlayers(victim);
+            if (victimGamePlayer != null && victimGamePlayer.isDisconnected()) {
+                this.ratingEndReason = MatchRatingEndReason.FORFEIT;
+            } else if (killer == null) {
+                this.ratingEndReason = MatchRatingEndReason.ENVIRONMENT;
+            } else {
+                this.ratingEndReason = MatchRatingEndReason.ELIMINATION;
+            }
+        }
         if (finalHit) {
             this.applySwingSlowly(killer);
         }
@@ -992,6 +1055,12 @@ public abstract class Match {
 
     protected void giveResultPlayAgainItem(Player player, int slot) {
         if (player == null || !player.isOnline()) return;
+        if (this.isDirectDuel()) {
+            this.plugin.getService(DuelRematchService.class).giveItem(this, player, slot);
+            return;
+        }
+        // Play Again papers are never handed to players in a party.
+        if (this.plugin.getService(PartyService.class).getParty(player) != null) return;
 
         Profile profile = this.plugin.getService(ProfileService.class).getProfile(player.getUniqueId());
         if (profile == null || profile.getMatch() != this
@@ -1368,7 +1437,7 @@ public abstract class Match {
                 arenaName = this.arena.getName();
             }
 
-            MatchData matchData = new MatchDataSolo(
+            MatchDataSolo matchData = new MatchDataSolo(
                     this.getKit().getName(),
                     arenaName,
                     winnerID,
@@ -1379,7 +1448,17 @@ public abstract class Match {
                 matchData.setRanked(true);
             }
 
-            profile.getProfileData().getPreviousMatches().add(matchData);
+            matchData.setRatingEndReason(this.ratingEndReason.name());
+            if (this.matchRatingResult != null) {
+                matchData.setRating(this.matchRatingResult.getRating(gamePlayer.getUuid()));
+                matchData.setRatingDetails(this.matchRatingResult);
+            }
+
+            List<MatchData> history = profile.getProfileData().getPreviousMatches();
+            history.add(matchData);
+            int historyLimit = Math.max(0, this.plugin.getService(ConfigService.class).getRatingConfig()
+                    .getInt("match-rating.history.max-entries", 100));
+            if (history.size() > historyLimit) history.subList(0, history.size() - historyLimit).clear();
         }));
     }
 
@@ -1393,16 +1472,20 @@ public abstract class Match {
      *               要为其创建快照的玩家。
      */
     public void createSnapshot(Player player) {
-        if (this.snapshots.stream().anyMatch(snapshot -> snapshot.getUuid().equals(player.getUniqueId()))) {
-            return;
-        }
-
         MatchGamePlayer gamePlayer = this.getGamePlayer(player);
-        if (gamePlayer == null || gamePlayer.isDisconnected()) {
+        if (gamePlayer == null) {
             return;
         }
 
         Snapshot snapshot = new Snapshot(player, !gamePlayer.isDead());
+        snapshot.setRating(this.matchRatingResult == null ? null
+                : this.matchRatingResult.getRating(gamePlayer.getUuid()));
+        if (this.isRanked()) gamePlayer.setRatingSnapshot(snapshot);
+        if (gamePlayer.isDisconnected() || this.snapshots.stream()
+                .anyMatch(existing -> existing.getUuid().equals(player.getUniqueId()))) {
+            return;
+        }
+
         snapshot.setOpponent(this.getOpponent(player).getLeader().getUuid());
         snapshot.setLongestCombo(gamePlayer.getData().getLongestCombo());
         snapshot.setTotalHits(gamePlayer.getData().getHits());
@@ -2332,6 +2415,39 @@ public abstract class Match {
         if (matchServiceImpl.getLegacyCombatService() != null) {
             matchServiceImpl.getLegacyCombatService().removeAll(player);
         }
+    }
+
+    /** Finish party elimination before result handlers can change profiles or inventories. */
+    protected void preparePartyDeathSpectators() {
+        if (!this.isPartyMultiplayerMatch()) return;
+
+        ProfileService profiles = this.plugin.getService(ProfileService.class);
+        this.getParticipants().forEach(participant -> participant.getAllPlayers().forEach(gamePlayer -> {
+            if (!gamePlayer.isDead() || gamePlayer.isDisconnected()) return;
+            Player player = gamePlayer.getTeamPlayer();
+            Profile profile = profiles.getProfile(gamePlayer.getUuid());
+            if (player == null || !player.isOnline() || profile == null
+                    || profile.getMatch() != this || profile.getState() == ProfileState.SPECTATING) return;
+
+            // Capture the defeated kit before the spectator reset clears it.
+            this.createSnapshot(player);
+            gamePlayer.setEliminated(true);
+            this.becomeDeathSpectator(player);
+        }));
+    }
+
+    private void becomeDeathSpectator(Player player) {
+        this.setupSpectatorProfile(player);
+        // Inventory/profile cleanup is synchronous; only presentation waits one tick.
+        player.setAllowFlight(true);
+        player.setFlying(true);
+        this.plugin.getServer().getScheduler().runTaskLater(this.plugin, () -> {
+            Profile profile = this.plugin.getService(ProfileService.class).getProfile(player.getUniqueId());
+            if (player.isOnline() && profile != null && profile.getMatch() == this
+                    && profile.getState() == ProfileState.SPECTATING) {
+                this.addSpectator(player);
+            }
+        }, 1L);
     }
 
     private void setupSpectatorProfile(Player player) {

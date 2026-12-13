@@ -106,6 +106,10 @@ public interface MatchService extends Service {
                              boolean affectStatistics,
                              boolean isRanked);
 
+    /** Creates a match explicitly originating from an accepted player duel request. */
+    Match createAndStartDuel(Kit kit, Arena arena, GameParticipant<MatchGamePlayer> participantA,
+                             GameParticipant<MatchGamePlayer> participantB, boolean teamMatch);
+
     /**
      * Creates, starts, and registers a new match with the given parameters.
      * 使用给定参数创建、启动并注册新的比赛。

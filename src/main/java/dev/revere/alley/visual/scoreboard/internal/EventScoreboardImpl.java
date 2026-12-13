@@ -22,25 +22,25 @@ public class EventScoreboardImpl implements Scoreboard {
         List<String> lines = new ArrayList<>();
         boolean showScoreboardLines = profile.getProfileData().getSettingData().isShowScoreboardLines();
         if (showScoreboardLines) {
-            lines.add(CC.translate("&7&m--------------------"));
+            lines.add(CC.translate("&7&m-----------------------"));
         }
-        lines.add(CC.translate("&6&lEvent"));
-        lines.add(CC.translate(" &fType: &6" + event.getDisplayName()));
-        lines.add(CC.translate(" &fKit: &6" + event.getKit().getDisplayName()));
-        lines.add(CC.translate(" &fHost: &6" + event.getHostName()));
+        lines.add(CC.translate("&6&lᴇᴠᴇɴᴛ"));
+        lines.add(CC.translate("&6&l│ &rType: &6" + event.getDisplayName()));
+        lines.add(CC.translate("&6&l│ &rKit: &6" + event.getKit().getDisplayName()));
+        lines.add(CC.translate("&6&l│ &rHost: &6" + event.getHostName()));
         lines.add("");
-        lines.add(CC.translate(" &fState: &6" + event.getState().getDisplayName()));
+        lines.add(CC.translate("&6&l│ &rState: &6" + event.getState().getDisplayName()));
 
         if (event.getState() == EventState.STARTING) {
-            lines.add(CC.translate(" &fPlayers: &6" + event.getParticipants().size() + "/" + event.getMaxPlayers()));
-            lines.add(CC.translate(" &fStarting in: &6" + Math.max(0, event.getCountdown()) + "s"));
+            lines.add(CC.translate("&6&l│ &rPlayers: &6" + event.getParticipants().size() + "&f/&6" + event.getMaxPlayers()));
+            lines.add(CC.translate("&6&l│ &rStarting in: &6" + Math.max(0, event.getCountdown()) + "s"));
         } else if (event.getState() == EventState.RUNNING) {
-            lines.add(CC.translate(" &fRound: &6" + Math.max(1, event.getRound())));
-            lines.add(CC.translate(" &fRemaining: &6" + event.getRemainingPlayers().size()));
+            lines.add(CC.translate("&6&l│ &rRound: &6" + Math.max(1, event.getRound())));
+            lines.add(CC.translate("&6&l│ &rRemaining: &6" + event.getRemainingPlayers().size()));
         }
 
         if (showScoreboardLines) {
-            lines.add(CC.translate("&7&m--------------------"));
+            lines.add(CC.translate("&7&m-----------------------"));
         }
         return lines;
     }

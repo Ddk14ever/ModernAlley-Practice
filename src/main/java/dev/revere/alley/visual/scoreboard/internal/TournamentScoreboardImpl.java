@@ -60,9 +60,10 @@ public class TournamentScoreboardImpl implements Scoreboard {
         }
 
         List<String> template = configService.getScoreboardConfig().getStringList(path);
-        return template.stream()
+        List<String> lines = template.stream()
                 .map(line -> replacePlaceholders(line, tournament, profile))
                 .collect(Collectors.toList());
+        return lines;
     }
 
     @Override

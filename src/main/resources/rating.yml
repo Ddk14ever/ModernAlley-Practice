@@ -1,0 +1,102 @@
+match-rating:
+  enabled: true
+  # The first implementation rates regular elimination finishes. Forfeits, environment deaths,
+  # and administrative cancellations remain available as distinct match end reasons.
+  eligible-end-reasons:
+    - ELIMINATION
+  rate-smoothing-seconds: 10.0
+  # A neutral 50% prior prevents one successful attempt from counting as perfect technique.
+  # When neither player has a sample, the entire rate metric is omitted from the weights.
+  rate-prior-attempts: 5.0
+  history:
+    # Retained solo match entries per player, including the raw rating inputs and rate denominators.
+    # Saved and restored with the existing MongoDB profile. Set to 0 to disable history retention.
+    max-entries: 100
+  mapping:
+    # Equal weighted performance gives 1.00 to both players. Ratings are reciprocal.
+    # With upper-limit 1.8, the lower endpoint is 1 / 1.8 (about 0.556).
+    # The pair's arithmetic mean is not forced to 1.00.
+    upper-limit: 1.8
+    # Controls the curve between equal play and the endpoints. Zero selects a linear log mapping.
+    sensitivity: 1.5
+  display:
+    enabled: true
+    format: '&6Rating: &f{winner} &e{winner-rating} &7| &f{loser} &e{loser-rating}'
+    # Shown below the MVP name first. After 2 seconds, the subtitle switches to music information.
+    mvp-subtitle: '&fRating: &6{rating} ※'
+  profiles:
+    # Priority is kit override, combat mechanics override, then default.
+    # Unsupported metrics are always omitted and their weights redistributed over the active metrics.
+    # Per-minute values use count * 60 / (match seconds + rate-smoothing-seconds).
+    # Other metrics use the difference between the players, without a time divisor.
+    # Each difference / scale is clamped to [-1, 1], then weighted and mapped to the rating interval.
+    # Increasing a scale makes that metric less sensitive. Zero weight disables its contribution.
+    default:
+      enabled: true
+      metrics:
+        damage-per-minute:
+          # Effective damage attributed to the opponent, including absorbed damage and excluding overkill.
+          enabled: true
+          weight: 0.18
+          scale: 35.0
+        melee-hits-per-minute:
+          enabled: true
+          weight: 0.12
+          scale: 12.0
+        blocked-hits-per-minute:
+          enabled: true
+          weight: 0.06
+          scale: 3.0
+        final-health:
+          enabled: true
+          weight: 0.18
+          scale: 20.0
+        healing-potions-remaining:
+          enabled: true
+          weight: 0.07
+          scale: 8.0
+        golden-apples-remaining:
+          enabled: true
+          weight: 0.07
+          scale: 4.0
+        kills:
+          enabled: true
+          weight: 0.03
+          scale: 1.0
+        deaths:
+          enabled: true
+          weight: 0.03
+          scale: 1.0
+        longest-combo:
+          enabled: true
+          weight: 0.08
+          scale: 10.0
+        w-tap-rate:
+          enabled: true
+          weight: 0.08
+          scale: 1.0
+        splash-potion-accuracy:
+          # Healing splash potions only. Missed means self-intensity <= 0.5.
+          # The denominator is resolved splashes. Potions still in flight are recorded as throws only.
+          enabled: true
+          weight: 0.05
+          scale: 1.0
+        bow-accuracy:
+          enabled: true
+          weight: 0.05
+          scale: 1.0
+    # Mechanics are selected from Alley's actual combat configuration.
+    mechanics:
+      legacy: {}
+      modern: {}
+    kits: {}
+    # Replace kits: {} with e.g. the following. Use the kit's internal name.
+    # kits:
+    #   NoDebuff:
+    #     enabled: true
+    #     metrics:
+    #       damage-per-minute:
+    #         scale: 60.0
+    #       healing-potions-remaining:
+    #         weight: 0.15
+    #         scale: 8.0

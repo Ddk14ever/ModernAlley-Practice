@@ -13,7 +13,9 @@ import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 /**
  * @author Emmy
@@ -35,7 +37,7 @@ public class ConfigServiceImpl implements ConfigService {
             scoreboardConfig, tabListConfig, divisionsConfig, menusConfig, titlesConfig, levelsConfig,
             pearlConfig, abilityConfig, visualsConfig, saltyMessagesConfig, yeetMessagesConfig,
             nerdMessagesConfig, spigotCommunityMessagesConfig, texturesConfig, hotbarConfig, botConfig,
-            challengesConfig, customItemsConfig, autoClickConfig;
+            challengesConfig, customItemsConfig, autoClickConfig, ratingConfig;
 
     private final String[] configFileNames = {
             "database/database.yml",
@@ -47,7 +49,7 @@ public class ConfigServiceImpl implements ConfigService {
 
             "providers/scoreboard.yml", "providers/tab-list.yml", "providers/textures.yml", "storage/hotbar.yml",
             "providers/pearls.yml", "providers/abilities.yml", "providers/visuals.yml", "providers/bots.yml",
-            "providers/custom-items.yml", "autoclick.yml",
+            "providers/custom-items.yml", "autoclick.yml", "rating.yml",
 
             "cosmetics/messages/salty_messages.yml", "cosmetics/messages/yeet_messages.yml",
             "cosmetics/messages/nerd_messages.yml", "cosmetics/messages/spigot_community_messages.yml",
@@ -184,6 +186,7 @@ public class ConfigServiceImpl implements ConfigService {
         this.challengesConfig = this.getConfig("challenges.yml");
         this.customItemsConfig = this.getConfig("providers/custom-items.yml");
         this.autoClickConfig = this.getConfig("autoclick.yml");
+        this.ratingConfig = this.getConfig("rating.yml");
         this.saltyMessagesConfig = this.getConfig("cosmetics/messages/salty_messages.yml");
         this.yeetMessagesConfig = this.getConfig("cosmetics/messages/yeet_messages.yml");
         this.nerdMessagesConfig = this.getConfig("cosmetics/messages/nerd_messages.yml");
@@ -201,6 +204,20 @@ public class ConfigServiceImpl implements ConfigService {
         }
 
         FileConfiguration config = YamlConfiguration.loadConfiguration(configFile);
+        if ("menus.yml".equals(fileName)) this.migrateSnapshotRatingLore(configFile, config);
         this.fileConfigurations.put(fileName, config);
+    }
+
+    private void migrateSnapshotRatingLore(File configFile, FileConfiguration config) {
+        String path = "menus.snapshot-menu.buttons.hits.lore";
+        List<String> lore = config.getStringList(path);
+        if (lore.isEmpty() || lore.stream().anyMatch(line -> line.contains("{rating}"))) return;
+
+        int highestCpsIndex = IntStream.range(0, lore.size())
+                .filter(index -> lore.get(index).contains("{highest_combat_cps}"))
+                .findFirst().orElse(lore.size() - 1);
+        lore.add(highestCpsIndex + 1, " &fRating: &6{rating} ※");
+        config.set(path, lore);
+        this.saveConfig(configFile, config);
     }
 }

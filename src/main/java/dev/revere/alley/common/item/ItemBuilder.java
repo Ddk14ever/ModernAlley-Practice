@@ -4,6 +4,7 @@ import dev.revere.alley.common.reflect.utility.ReflectionUtility;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.event.Listener;
 import org.bukkit.inventory.ItemFlag;
@@ -204,8 +205,26 @@ public class ItemBuilder implements Listener {
             throw new IllegalArgumentException("ItemStack must be a player head to set an owner.");
         }
 
+        // Offline players may have no cached name. Keep the default head in that case.
+        if (owner == null || owner.isBlank()) {
+            return this;
+        }
+
+        return this.setSkullOwner(Bukkit.getOfflinePlayer(owner));
+    }
+
+    /** Sets a head's owner without resolving a UUID back through a possibly missing name. */
+    public ItemBuilder setSkullOwner(OfflinePlayer owner) {
+        if (itemStack.getType() != Material.PLAYER_HEAD) {
+            throw new IllegalArgumentException("ItemStack must be a player head to set an owner.");
+        }
+
+        if (owner == null) {
+            return this;
+        }
+
         SkullMeta meta = (SkullMeta) itemStack.getItemMeta();
-        meta.setOwningPlayer(Bukkit.getOfflinePlayer(owner));
+        meta.setOwningPlayer(owner);
         itemStack.setItemMeta(meta);
 
         return this;

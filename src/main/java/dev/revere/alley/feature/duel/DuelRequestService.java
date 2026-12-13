@@ -7,6 +7,7 @@ import org.bukkit.entity.Player;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * @author Remi
@@ -39,6 +40,8 @@ public interface DuelRequestService extends Service {
      *                      选择的特定竞技场，或为null以随机选择一个。
      */
     void createAndSendRequest(Player sender, Player initialTarget, Kit kit, @Nullable Arena arena);
+
+    void createAndSendRematchRequest(Player sender, Player target, Kit kit, UUID rematchToken);
 
     /**
      * Accepts a pending duel request, leading to the creation of a match.

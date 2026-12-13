@@ -6,19 +6,29 @@ import dev.revere.alley.feature.kit.setting.types.combat.KitSettingOldSwordBlock
 import dev.revere.alley.feature.knockback.KnockbackBranch;
 import dev.revere.alley.feature.knockback.KnockbackManager;
 import dev.revere.alley.feature.knockback.KnockbackProfile;
+import dev.revere.alley.feature.knockback.data.PlayerKnockbackData;
+import io.papermc.paper.event.entity.EntityKnockbackEvent;
+import io.papermc.paper.event.entity.EntityPushedByEntityAttackEvent;
+import io.papermc.paper.event.player.PrePlayerAttackEntityEvent;
+import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.damage.DamageSource;
+import org.bukkit.entity.AbstractArrow;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent.DamageCause;
 import org.bukkit.event.entity.EntityDamageEvent.DamageModifier;
+import org.bukkit.event.player.PlayerVelocityEvent;
 import org.bukkit.util.Vector;
 
 import java.lang.reflect.Field;
@@ -54,11 +64,10 @@ public final class MinemenClubRegression {
         vector(MinemenClubMotion.base(new Vector(), 0.0D, 2.0D, 20.0D, settings),
                 0.0D, 0.25635D, 0.26488D, "Capped distance reduction");
 
-        // The upper hurt-window supplement and resisted base both retain old motion,
-        // then still get EntityHuman's successful-melee extra without friction/limit.
-        Vector supplement = new Vector(0.2D, -0.7D, -0.3D);
-        MinemenClubMotion.addMelee(supplement, 0.0F, settings);
-        vector(supplement, 0.2D, -0.6D, 0.2D, "Damage supplement / resisted base extra");
+        // A fresh hit with resisted base still gets the successful-melee extra.
+        Vector resisted = new Vector(0.2D, -0.7D, -0.3D);
+        MinemenClubMotion.addMelee(resisted, 0.0F, settings);
+        vector(resisted, 0.2D, -0.6D, 0.2D, "Resisted base extra");
         check(!MinemenClubMotion.resistsBase(0.0D, 0.0D), "Zero resistance rejected a base");
         check(MinemenClubMotion.resistsBase(1.0D, 0.999D), "Full resistance accepted a base");
         check(MinemenClubMotion.resistsBase(0.5D, 0.49D), "Resistance probability below boundary");
@@ -108,6 +117,7 @@ public final class MinemenClubRegression {
         profilesAndKitSelection();
         blockedDamageWindows();
         combatEventLifecycle();
+        damageOnlyKnockback();
         historicalHitRegistration();
         System.out.println("PASS: Club motion, friction, gravity modifiers/legacy prediction, branch isolation, damage windows, attack completion and historical acceptance");
     }
@@ -477,6 +487,11 @@ public final class MinemenClubRegression {
 
     private static EntityDamageByEntityEvent damageEvent(Player victim, double base,
                                                          double armour, double absorption) {
+        return damageEvent(victim, victim, base, armour, absorption);
+    }
+
+    private static EntityDamageByEntityEvent damageEvent(Entity attacker, Player victim, double base,
+                                                         double armour, double absorption) {
         Map<DamageModifier, Double> values = new EnumMap<>(DamageModifier.class);
         Map<DamageModifier, Function<Double, Double>> functions = new EnumMap<>(DamageModifier.class);
         for (DamageModifier modifier : DamageModifier.values()) {
@@ -490,8 +505,210 @@ public final class MinemenClubRegression {
                 new Class<?>[]{DamageSource.class}, (proxy, method, args) -> {
                     throw new AssertionError("Unexpected damage source call: " + method.getName());
                 });
-        return new EntityDamageByEntityEvent(victim, victim, DamageCause.ENTITY_ATTACK,
+        return new EntityDamageByEntityEvent(attacker, victim,
+                attacker instanceof Projectile ? DamageCause.PROJECTILE : DamageCause.ENTITY_ATTACK,
                 source, values, functions);
+    }
+
+    private static void damageOnlyKnockback() throws ReflectiveOperationException {
+        int[] tick = {100};
+        Field server = Bukkit.class.getDeclaredField("server");
+        server.setAccessible(true);
+        Object previousServer = server.get(null);
+        server.set(null, Proxy.newProxyInstance(Server.class.getClassLoader(), new Class<?>[]{Server.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("getCurrentTick")) return tick[0];
+                    throw new AssertionError("Unexpected server call: " + method.getName());
+                }));
+        try {
+            for (boolean bot : new boolean[]{false, true}) {
+                World world = testWorld(new int[]{0}, new int[]{0});
+                MotionHandle victimMotion = new MotionHandle(new Vector(0.2D, -0.7D, -0.3D));
+                MotionHandle attackerMotion = new MotionHandle(new Vector(0.4D, -0.2D, 0.6D));
+                Player victim = motionPlayer(world, 0.0D, victimMotion);
+                Player attacker = motionPlayer(world, 2.0D, attackerMotion);
+                Player other = motionPlayer(world, 4.0D, new MotionHandle(new Vector()));
+                boolean[] supplement = {true};
+                int[] gravity = {0};
+                PlayerKnockbackData data = new PlayerKnockbackData();
+                data.setServerControlled(bot);
+                KnockbackProfile profile = new KnockbackProfile("MinemenClub", new YamlConfiguration());
+                KnockbackManager manager = new KnockbackManager() {
+                    @Override public boolean isMinemenClubKnockback(Player player) { return true; }
+                    @Override public KnockbackProfile getAppliedProfile(Player player) { return profile; }
+                    @Override public PlayerKnockbackData getPlayerData(Player player) { return data; }
+                    @Override public boolean wasInsideHurtResistanceWindow(Player player) { return supplement[0]; }
+                    @Override public void applyHitDelayWindow(Player player) { }
+                    @Override public void beginKnockbackGravity(Player player, Vector before, Vector motion) {
+                        gravity[0]++;
+                    }
+                };
+                MinemenClubKnockbackListener listener = new MinemenClubKnockbackListener(manager);
+                listener.beginAttack(new PrePlayerAttackEntityEvent(attacker, victim, true));
+                EntityDamageByEntityEvent delta = damageEvent(attacker, victim, 3.5D, 0.0D, 0.0D);
+                listener.calculate(delta);
+                check(!delta.isCancelled() && delta.getFinalDamage() == 3.5D,
+                        "Damage-only supplement was cancelled or changed");
+                vector(victimMotion.motion, 0.2D, -0.7D, -0.3D, "Supplement changed victim motion");
+                check(victimMotion.velocityWrites == 0 && !victimMotion.hurtMarked,
+                        "Supplement marked a new velocity packet");
+                PlayerVelocityEvent untouched = new PlayerVelocityEvent(victim, victimMotion.motion.clone());
+                listener.applyVelocity(untouched);
+                listener.finishVelocity(untouched);
+                check(listener.deliverBotVelocity(victim) == null && gravity[0] == 0
+                                && victimMotion.fallDistance == 3.0F,
+                        "Supplement queued Bot velocity, restarted gravity or cleared fall distance");
+                EntityKnockbackEvent nativeExtra = new EntityPushedByEntityAttackEvent(victim,
+                        EntityKnockbackEvent.Cause.ENTITY_ATTACK, attacker, new Vector(0, 0.4D, 0));
+                listener.replaceNativeImpulse(nativeExtra);
+                check(nativeExtra.isCancelled(), "Native sprint/enchantment supplement escaped");
+                EntityKnockbackEvent unrelated = new EntityPushedByEntityAttackEvent(victim,
+                        EntityKnockbackEvent.Cause.ENTITY_ATTACK, other, new Vector(0, 0.4D, 0));
+                listener.replaceNativeImpulse(unrelated);
+                check(!unrelated.isCancelled(), "Supplement suppressed an unrelated attacker");
+                EntityKnockbackEvent shield = new EntityPushedByEntityAttackEvent(victim,
+                        EntityKnockbackEvent.Cause.SHIELD_BLOCK, attacker, new Vector(0, 0.4D, 0));
+                listener.replaceNativeImpulse(shield);
+                check(!shield.isCancelled(), "Supplement suppressed shield knockback");
+                attackerMotion.motion.multiply(new Vector(0.6D, 1.0D, 0.6D));
+                attackerMotion.sprinting = false;
+                listener.finishAttack(attacker, victim);
+                vector(attackerMotion.motion, 0.4D, -0.2D, 0.6D, "Damage-only attacker slowdown");
+                check(attackerMotion.sprinting, "Damage-only attack interrupted sprint");
+                attackerMotion.motion.setX(0.9D);
+                listener.finishAttack(attacker, victim);
+                close(attackerMotion.motion.getX(), 0.9D, "Attacker restoration ran twice");
+
+                UUID arrowId = UUID.randomUUID();
+                AbstractArrow arrow = (AbstractArrow) Proxy.newProxyInstance(AbstractArrow.class.getClassLoader(),
+                        new Class<?>[]{AbstractArrow.class}, (proxy, method, args) -> switch (method.getName()) {
+                            case "getUniqueId" -> arrowId;
+                            case "getShooter" -> attacker;
+                            default -> throw new AssertionError("Unexpected supplement arrow call: " + method.getName());
+                        });
+                listener.calculate(damageEvent(arrow, victim, 2.0D, 0.0D, 0.0D));
+                EntityKnockbackEvent punch = new EntityPushedByEntityAttackEvent(victim,
+                        EntityKnockbackEvent.Cause.PUSH, arrow, new Vector(0, 0.1D, 0.6D));
+                listener.replaceNativeImpulse(punch);
+                check(punch.isCancelled() && victimMotion.velocityWrites == 0,
+                        "Supplement arrow added Punch/custom velocity");
+                tick[0]++;
+                listener.tick();
+                punch.setCancelled(false);
+                listener.replaceNativeImpulse(punch);
+                check(!punch.isCancelled(), "Expired supplement suppressed a later impulse");
+                listener.calculate(damageEvent(arrow, victim, 2.0D, 0.0D, 0.0D));
+                listener.clearPlayer(attacker.getUniqueId());
+                listener.replaceNativeImpulse(punch);
+                check(!punch.isCancelled(), "Supplement survived attacker cleanup");
+
+                supplement[0] = false;
+                listener.beginAttack(new PrePlayerAttackEntityEvent(attacker, victim, true));
+                listener.calculate(damageEvent(attacker, victim, 0.0D, 0.0D, 0.0D));
+                check(victimMotion.velocityWrites == 1, "Fresh Boxing/Sumo hit lost knockback");
+                close(victimMotion.motion.getY(), 0.35635D, "Fresh melee vertical changed");
+                Vector fresh = victimMotion.motion.clone();
+                supplement[0] = true;
+                listener.calculate(damageEvent(attacker, victim, 3.5D, 0.0D, 0.0D));
+                check(victimMotion.velocityWrites == 1 && victimMotion.motion.equals(fresh),
+                        "Supplement replayed or replaced a fresh pending hit");
+                PlayerVelocityEvent delivery = new PlayerVelocityEvent(victim, new Vector());
+                listener.applyVelocity(delivery);
+                check(delivery.getVelocity().equals(fresh), "Supplement discarded earlier pending velocity");
+                listener.finishVelocity(delivery);
+                Vector botDelivery = listener.deliverBotVelocity(victim);
+                check(gravity[0] == 1 && victimMotion.fallDistance == 0.0F
+                                && victimMotion.velocityWrites == 1
+                                && (bot ? fresh.equals(botDelivery) : botDelivery == null),
+                        "Fresh hit was not delivered exactly once");
+                listener.clearPlayer(victim.getUniqueId());
+                nativeExtra.setCancelled(false);
+                listener.replaceNativeImpulse(nativeExtra);
+                check(!nativeExtra.isCancelled(), "Supplement survived victim cleanup");
+                listener.clear();
+
+                // A zero-damage mode can finish the native attack without any
+                // velocity event; ordinary melee can restore motion after it.
+                for (boolean velocityEvent : new boolean[]{false, true}) {
+                    supplement[0] = false;
+                    Vector beforeHit = victimMotion.motion.clone();
+                    int writes = victimMotion.velocityWrites;
+                    int flights = gravity[0];
+                    listener.beginAttack(new PrePlayerAttackEntityEvent(attacker, victim, true));
+                    listener.calculate(damageEvent(attacker, victim, velocityEvent ? 4.0D : 0.0D, 0.0D, 0.0D));
+                    Vector expected = victimMotion.motion.clone();
+                    if (velocityEvent) {
+                        PlayerVelocityEvent melee = new PlayerVelocityEvent(victim, beforeHit);
+                        listener.applyVelocity(melee);
+                        listener.finishVelocity(melee);
+                        victimMotion.motion = beforeHit.clone(); // Player#causeExtraKnockback's restore.
+                    }
+                    listener.finishAttack(attacker, victim);
+                    check(victimMotion.motion.equals(bot ? expected : velocityEvent ? beforeHit : expected),
+                            "End-of-attack Bot knockback was lost");
+                    Vector afterPhysics = victimMotion.motion.clone().multiply(0.91D);
+                    victimMotion.motion = afterPhysics.clone();
+                    listener.finishAttack(attacker, victim);
+                    Vector feedback = listener.deliverBotVelocity(victim);
+                    check(!bot || (expected.equals(feedback) && victimMotion.motion.equals(afterPhysics)),
+                            "Completed Bot delivery replayed the impulse");
+                    if (!bot && !velocityEvent) listener.consumePending(victim);
+                    check(gravity[0] == flights + 1 && victimMotion.velocityWrites == writes + 1,
+                            "Melee completion duplicated gravity or velocity writes");
+                    check(listener.deliverBotVelocity(victim) == null, "Bot impulse was delivered twice");
+                    listener.clear();
+                }
+            }
+        } finally {
+            server.set(null, previousServer);
+        }
+    }
+
+    public interface MotionPlayer extends Player {
+        MotionHandle getHandle();
+    }
+
+    public static final class MotionHandle {
+        private Vector motion;
+        private int velocityWrites;
+        private boolean sprinting = true;
+        private float fallDistance = 3.0F;
+        public boolean hurtMarked;
+
+        private MotionHandle(Vector motion) {
+            this.motion = motion;
+        }
+
+        public void setDeltaMovement(double x, double y, double z) {
+            motion = new Vector(x, y, z);
+        }
+    }
+
+    private static Player motionPlayer(World world, double x, MotionHandle handle) {
+        UUID id = UUID.randomUUID();
+        return (Player) Proxy.newProxyInstance(Player.class.getClassLoader(), new Class<?>[]{MotionPlayer.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getUniqueId" -> id;
+                    case "equals" -> proxy == args[0];
+                    case "getWorld" -> world;
+                    case "getLocation" -> new Location(world, x, 64.0D, 0.0D);
+                    case "isDead", "hasMetadata" -> false;
+                    case "getGameMode" -> GameMode.SURVIVAL;
+                    case "getScoreboardTags" -> java.util.Set.of();
+                    case "getAttribute" -> null;
+                    case "getVelocity" -> handle.motion.clone();
+                    case "setVelocity" -> {
+                        handle.motion = ((Vector) args[0]).clone();
+                        handle.velocityWrites++;
+                        handle.hurtMarked = true;
+                        yield null;
+                    }
+                    case "setFallDistance" -> { handle.fallDistance = (float) args[0]; yield null; }
+                    case "isSprinting" -> handle.sprinting;
+                    case "setSprinting" -> { handle.sprinting = (boolean) args[0]; yield null; }
+                    case "getHandle" -> handle;
+                    default -> throw new AssertionError("Unexpected motion player call: " + method.getName());
+                });
     }
 
     private static void historicalHitRegistration() {

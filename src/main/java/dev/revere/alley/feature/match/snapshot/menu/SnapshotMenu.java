@@ -112,6 +112,8 @@ public class SnapshotMenu extends Menu {
      *        按钮设置在配置文件中的路径。
      */
     private void getHitsDataButton(Map<Integer, Button> buttons, FileConfiguration config, String path) {
+        String rating = this.snapshot.getRating() == null ? "N/A"
+                : String.format(Locale.US, "%.2f", this.snapshot.getRating());
         buttons.put(51, new SnapshotDataButton(
                 config.getString(path + ".hits.name").replace("{hits}", String.valueOf(this.snapshot.getTotalHits())),
 
@@ -122,6 +124,7 @@ public class SnapshotMenu extends Menu {
                         .replaceAll("\\{regen}", String.valueOf((int) Math.round(this.snapshot.getRegen())))
                         .replaceAll("\\{w_taps}", String.valueOf(this.snapshot.getWTapPercentage()))
                         .replaceAll("\\{highest_combat_cps}", String.valueOf(this.snapshot.getHighestCombatCps()))
+                        .replace("{rating}", rating)
                 ).collect(Collectors.toList()),
 
                 Material.getMaterial(config.getString(path + ".hits.item", "DIAMOND_SWORD")),

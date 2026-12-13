@@ -49,6 +49,7 @@ public class LegacyCombatService {
     private BukkitRunnable tickTask;
     private SweepAttackHandler sweepAttackHandler;
     private AttackSoundSuppressor attackSoundSuppressor;
+    private LegacyFishingHookPackets fishingHookPackets;
 
     // Unified hit delay — single tracker for all damage + knockback
     private final Map<UUID, Double> origAttackSpeed = new ConcurrentHashMap<>();
@@ -70,8 +71,11 @@ public class LegacyCombatService {
         sweepAttackHandler.enable();
         attackSoundSuppressor = new AttackSoundSuppressor(this);
         attackSoundSuppressor.enable();
+        fishingHookPackets = new LegacyFishingHookPackets(this);
+        fishingHookPackets.enable();
     }
     public void stop() {
+        if (fishingHookPackets != null) { fishingHookPackets.disable(); fishingHookPackets = null; }
         if (attackSoundSuppressor != null) { attackSoundSuppressor.disable(); attackSoundSuppressor = null; }
         if (sweepAttackHandler != null) { sweepAttackHandler.disable(); sweepAttackHandler = null; }
         if (tickTask != null) { tickTask.cancel(); tickTask = null; }

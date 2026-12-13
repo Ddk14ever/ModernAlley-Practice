@@ -163,6 +163,7 @@ public class FFAMatch extends Match {
         if (this.deferToPrimaryThread(this::handleRoundEnd)) return;
 
         setWinningParticipant();
+        this.preparePartyDeathSpectators();
         applyResultFlightPreferences();
         broadcastFFAMatchOutcome();
 

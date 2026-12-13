@@ -188,7 +188,7 @@ public class BotMatchListener implements Listener {
             event.setCancelled(true);
             return;
         }
-        Block changed = event.getBlockClicked().getRelative(event.getBlockFace());
+        Block changed = event.getBlock();
         session.recordPlacedBlock(changed.getState());
     }
 

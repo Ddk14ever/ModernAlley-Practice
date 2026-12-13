@@ -42,6 +42,7 @@ public final class MinemenClubKnockbackListener implements Listener {
     private final MinemenClubDeliveryBridge bridge = new MinemenClubDeliveryBridge();
     private final Map<UUID, AttackState> attacks = new HashMap<>();
     private final Map<UUID, PendingHit> pending = new HashMap<>();
+    private final Map<UUID, DamageOnlyHit> damageOnly = new HashMap<>();
     private final Map<PlayerVelocityEvent, PendingHit> delivering = new IdentityHashMap<>();
     private final Map<UUID, BotVelocity> botVelocities = new HashMap<>();
 
@@ -100,6 +101,18 @@ public final class MinemenClubKnockbackListener implements Listener {
 
     private void queue(Player victim, LivingEntity attacker, Entity source,
                        boolean melee, AbstractArrow arrow, boolean zeroDamage) {
+        if (manager.wasInsideHurtResistanceWindow(victim)) {
+            // A damage delta must not write motion, mark velocity for delivery,
+            // replace an earlier pending hit, or start a new gravity flight.
+            AttackState attack = melee && !zeroDamage ? attacks.get(attacker.getUniqueId()) : null;
+            int tick = Bukkit.getCurrentTick();
+            if (attack != null && (attack.tick() != tick
+                    || !attack.target().equals(victim.getUniqueId()))) attack = null;
+            damageOnly.put(victim.getUniqueId(), new DamageOnlyHit(source.getUniqueId(),
+                    attacker.getUniqueId(), attack, tick));
+            return;
+        }
+        damageOnly.remove(victim.getUniqueId());
         KnockbackProfile profile = manager.getAppliedProfile(victim);
         MinemenClubSettings settings = profile.getMinemenClub();
         Location from = attacker.getLocation();
@@ -107,11 +120,10 @@ public final class MinemenClubKnockbackListener implements Listener {
         Vector before = victim.getVelocity().clone();
         Vector motion = before.clone();
         AttributeInstance resistance = victim.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
-        boolean supplement = manager.wasInsideHurtResistanceWindow(victim);
-        boolean resisted = !supplement && resistance != null
+        boolean resisted = resistance != null
                 && MinemenClubMotion.resistsBase(resistance.getValue(),
                 ThreadLocalRandom.current().nextDouble());
-        if (!supplement && !resisted) {
+        if (!resisted) {
             double dx = to.getX() - from.getX();
             double dz = to.getZ() - from.getZ();
             while (dx * dx + dz * dz < 1.0E-4D) {
@@ -159,22 +171,32 @@ public final class MinemenClubKnockbackListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void replaceNativeImpulse(EntityKnockbackEvent event) {
         if (!(event.getEntity() instanceof Player victim)) return;
+        int tick = Bukkit.getCurrentTick();
+        DamageOnlyHit supplement = damageOnly.get(victim.getUniqueId());
         PendingHit hit = pending.get(victim.getUniqueId());
-        if (hit == null || hit.tick() != Bukkit.getCurrentTick()) return;
+        if ((supplement != null && supplement.tick() == tick
+                && matchesNativeImpulse(event, supplement.source(), supplement.attacker()))
+                || (hit != null && hit.tick() == tick
+                && matchesNativeImpulse(event, hit.source(), hit.attacker()))) {
+            // Suppress native sprint/enchantment/Punch even when the damage
+            // supplement deliberately has no pending velocity to deliver.
+            event.setCancelled(true);
+        }
+    }
+
+    private boolean matchesNativeImpulse(EntityKnockbackEvent event, UUID source, UUID attacker) {
         // 1.21.11 arrows apply Punch through Entity#push, whose cause is PUSH.
         boolean arrowPush = event.getCause() == EntityKnockbackEvent.Cause.PUSH
                 && event instanceof EntityPushedByEntityAttackEvent pushed
                 && pushed.getPushedBy() instanceof AbstractArrow
-                && pushed.getPushedBy().getUniqueId().equals(hit.source());
+                && pushed.getPushedBy().getUniqueId().equals(source);
         if (!arrowPush && event.getCause() != EntityKnockbackEvent.Cause.ENTITY_ATTACK
-                && event.getCause() != EntityKnockbackEvent.Cause.DAMAGE) return;
+                && event.getCause() != EntityKnockbackEvent.Cause.DAMAGE) return false;
         if (event instanceof EntityPushedByEntityAttackEvent byEntity) {
-            UUID source = byEntity.getPushedBy().getUniqueId();
-            if (!source.equals(hit.source()) && !source.equals(hit.attacker())) return;
+            UUID pushedBy = byEntity.getPushedBy().getUniqueId();
+            if (!pushedBy.equals(source) && !pushedBy.equals(attacker)) return false;
         }
-        // Cancels both native base and later sprint/enchantment/Punch impulses.
-        // The calculated motion is already on the entity; cancellation preserves it.
-        event.setCancelled(true);
+        return true;
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -215,12 +237,47 @@ public final class MinemenClubKnockbackListener implements Listener {
         // no client to apply that packet, so its movement adapter drains this once.
         if (data.isServerControlled()) {
             botVelocities.put(victim.getUniqueId(), new BotVelocity(event.getVelocity().clone(),
-                    hit.attack() != null, hit.attacker(), Bukkit.getCurrentTick()));
+                    hit.attack() != null, false, hit.attacker(), Bukkit.getCurrentTick()));
         }
     }
 
     private void restoreAttacker(PendingHit hit) {
-        AttackState attack = hit.attack();
+        restoreAttacker(hit.attack());
+    }
+
+    /** Completes native melee delivery and undoes damage-only attacker slowdown. */
+    public void finishAttack(Player attacker, Entity target) {
+        // Zero-damage modes may return without a velocity event. Complete their
+        // accepted Bot hit here, before physics/expiry, as well as the ordinary
+        // melee event whose server motion NMS restores after sending the packet.
+        PendingHit queued = pending.get(target.getUniqueId());
+        if (target instanceof Player victim && queued != null && queued.melee()
+                && queued.tick() == Bukkit.getCurrentTick()
+                && queued.attacker().equals(attacker.getUniqueId())
+                && manager.getPlayerData(victim).isServerControlled()) {
+            Vector motion = consumePending(victim);
+            if (motion != null) botVelocities.put(victim.getUniqueId(), new BotVelocity(
+                    motion, false, false, attacker.getUniqueId(), Bukkit.getCurrentTick()));
+        }
+        BotVelocity velocity = botVelocities.get(target.getUniqueId());
+        if (target instanceof Player victim && velocity != null
+                && !velocity.attackFinished()
+                && velocity.tick() == Bukkit.getCurrentTick()
+                && velocity.attacker().equals(attacker.getUniqueId())) {
+            if (!victim.getVelocity().equals(velocity.motion())) {
+                bridge.setMotion(victim, velocity.motion().clone());
+            }
+            botVelocities.put(victim.getUniqueId(), new BotVelocity(velocity.motion(), false, true,
+                    velocity.attacker(), velocity.tick()));
+        }
+        DamageOnlyHit hit = damageOnly.get(target.getUniqueId());
+        if (hit == null || hit.tick() != Bukkit.getCurrentTick()
+                || !hit.attacker().equals(attacker.getUniqueId())
+                || hit.attack() != attacks.get(attacker.getUniqueId())) return;
+        restoreAttacker(hit.attack());
+    }
+
+    private void restoreAttacker(AttackState attack) {
         if (attack == null || !manager.isMinemenClubKnockback(attack.player())) return;
         Player player = attack.player();
         Vector current = player.getVelocity();
@@ -269,6 +326,7 @@ public final class MinemenClubKnockbackListener implements Listener {
             return true;
         });
         botVelocities.values().removeIf(velocity -> velocity.tick() < tick - 1);
+        damageOnly.values().removeIf(hit -> hit.tick() < tick);
         attacks.values().removeIf(attack -> attack.tick() < tick);
     }
 
@@ -280,6 +338,8 @@ public final class MinemenClubKnockbackListener implements Listener {
 
     public void clearPlayer(UUID player) {
         manager.clearMinemenClubCombatState(player);
+        damageOnly.entrySet().removeIf(entry -> entry.getKey().equals(player)
+                || entry.getValue().attacker().equals(player));
         pending.values().removeIf(hit -> {
             if (!hit.victim().getUniqueId().equals(player) && !hit.attacker().equals(player)) return false;
             discard(hit);
@@ -312,15 +372,19 @@ public final class MinemenClubKnockbackListener implements Listener {
             discard(entry.getValue());
         }
         pending.clear();
+        damageOnly.clear();
         attacks.clear();
         delivering.clear();
         botVelocities.clear();
     }
 
-    private record BotVelocity(Vector motion, boolean needsApplication, UUID attacker, int tick) {
+    private record BotVelocity(Vector motion, boolean needsApplication, boolean attackFinished, UUID attacker, int tick) {
     }
 
     private record AttackState(Player player, UUID target, Vector motion, boolean sprinting, int tick) {
+    }
+
+    private record DamageOnlyHit(UUID source, UUID attacker, AttackState attack, int tick) {
     }
 
     private record PendingHit(Player victim, UUID source, UUID attacker, Vector before, Vector motion,

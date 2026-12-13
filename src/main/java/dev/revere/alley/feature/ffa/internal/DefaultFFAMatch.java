@@ -28,6 +28,7 @@ import dev.revere.alley.feature.match.MatchService;
 import dev.revere.alley.feature.match.internal.MatchServiceImpl;
 import dev.revere.alley.feature.spawn.SpawnService;
 import dev.revere.alley.feature.visibility.VisibilityService;
+import dev.revere.alley.visual.nametag.NametagService;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
@@ -166,6 +167,7 @@ public class DefaultFFAMatch extends FFAMatch {
         profile.getProfileData().getFfaData().get(this.getKit().getName()).resetKillstreak();
 
         this.plugin.getService(VisibilityService.class).updateVisibility(player);
+        this.plugin.getService(NametagService.class).updatePlayerState(player);
 
         this.removeLegacyCombat(player);
         PlayerUtil.reset(player, false, true);
@@ -192,6 +194,7 @@ public class DefaultFFAMatch extends FFAMatch {
         profile.setFfaMatch(this);
 
         this.plugin.getService(VisibilityService.class).updateVisibility(player);
+        this.plugin.getService(NametagService.class).updatePlayerState(player);
 
         PlayerUtil.reset(player, true, true);
         this.plugin.getService(KnockbackManager.class).applyKnockback(player, getKit());

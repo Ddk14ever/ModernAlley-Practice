@@ -10,9 +10,11 @@ import dev.revere.alley.feature.kit.setting.KitSetting;
 import dev.revere.alley.feature.kit.setting.types.combat.KitSettingOldHitDelay;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingPearlCooldownImpl;
 import dev.revere.alley.feature.kit.setting.types.mode.KitSettingBotQueue;
+import dev.revere.alley.feature.kit.setting.types.visual.KitSettingEnemyNametag;
 import dev.revere.alley.feature.knockback.KnockbackManager;
 import dev.revere.alley.library.menu.Button;
 import dev.revere.alley.library.menu.pagination.PaginatedMenu;
+import dev.revere.alley.visual.nametag.NametagService;
 import lombok.AllArgsConstructor;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
@@ -151,6 +153,9 @@ public class KitSettingsMenu extends PaginatedMenu {
                             .synchronizeKitHitDelay(this.kit);
                 }
                 AlleyPlugin.getInstance().getService(KitService.class).saveKit(this.kit);
+                if (this.setting instanceof KitSettingEnemyNametag) {
+                    AlleyPlugin.getInstance().getService(NametagService.class).updateKitNametags(this.kit);
+                }
                 player.sendMessage(CC.translate("&aSetting &6" + this.setting.getName() + " &aset to &6" + this.setting.isEnabled() + " &afor kit &6" + this.kit.getName() + "&a."));
                 new KitSettingsMenu(this.kit).openMenu(player);
                 this.playSuccess(player);
@@ -200,6 +205,7 @@ public class KitSettingsMenu extends PaginatedMenu {
                     .synchronizeKitHitDelay(this.kit);
             AlleyPlugin.getInstance().getService(KitService.class).saveKit(this.kit);
             player.sendMessage(CC.translate("&aAll settings enabled for kit &6" + this.kit.getName() + "&a."));
+            AlleyPlugin.getInstance().getService(NametagService.class).updateKitNametags(this.kit);
             new KitSettingsMenu(this.kit).openMenu(player);
             this.playSuccess(player);
         }
@@ -238,6 +244,7 @@ public class KitSettingsMenu extends PaginatedMenu {
             }
             AlleyPlugin.getInstance().getService(KitService.class).saveKit(this.kit);
             player.sendMessage(CC.translate("&aAll settings disabled for kit &6" + this.kit.getName() + "&a."));
+            AlleyPlugin.getInstance().getService(NametagService.class).updateKitNametags(this.kit);
             new KitSettingsMenu(this.kit).openMenu(player);
             this.playSuccess(player);
         }
