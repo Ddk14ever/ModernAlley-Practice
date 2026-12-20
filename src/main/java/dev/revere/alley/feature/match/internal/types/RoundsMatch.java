@@ -188,6 +188,7 @@ public class RoundsMatch extends DefaultMatch {
 
     @Override
     public void handleRespawn(Player player) {
+        if (!this.canRespawn(player)) return;
         // Match deaths are synthetic, so the victim is normally alive here and this is
         // a no-op. The guard only rescues a genuine death from an unhandled path.
         if (player.isDead()) player.spigot().respawn();
@@ -198,6 +199,7 @@ public class RoundsMatch extends DefaultMatch {
 
         this.giveLoadout(player, this.getKit());
         this.applyColorKit(player);
+        this.completeRespawn(player);
     }
 
     @Override

@@ -229,9 +229,10 @@ public class DuelRequestServiceImpl implements DuelRequestService {
 
             boolean isTeamMatch = (!participantA.getPlayers().isEmpty() || !participantB.getPlayers().isEmpty());
 
-            this.matchService.createAndStartDuel(
+            Match match = this.matchService.createAndStartDuel(
                     duelRequest.getKit(), this.arenaService.selectArenaWithPotentialTemporaryCopy(duelRequest.getArena()), participantA, participantB, isTeamMatch
             );
+            if (match == null) return;
 
         } else {
             MatchGamePlayer playerA = new MatchGamePlayer(duelRequest.getSender().getUniqueId(), duelRequest.getSender().getName());
@@ -248,6 +249,27 @@ public class DuelRequestServiceImpl implements DuelRequestService {
             if (match == null) return;
             AlleyPlugin.getInstance().getService(DuelRematchService.class).clearForMatch(match);
         }
+        // Both directions become stale once these players start their duel.
+        List<DuelRequest> acceptedPair = this.duelRequests.stream()
+                .filter(request -> (request.getSender().equals(duelRequest.getSender())
+                        && request.getTarget().equals(duelRequest.getTarget()))
+                        || (request.getSender().equals(duelRequest.getTarget())
+                        && request.getTarget().equals(duelRequest.getSender())))
+                .toList();
+        acceptedPair.forEach(this::removeDuelRequest);
+    }
+
+    @Override
+    public void denyPendingRequest(DuelRequest duelRequest) {
+        if (duelRequest == null || !this.duelRequests.contains(duelRequest)) return;
+        if (duelRequest.getTarget().isOnline()) {
+            duelRequest.getTarget().sendMessage(this.localeService.getString(GameMessagesLocaleImpl.DUEL_REQUEST_DENIED)
+                    .replace("{sender}", duelRequest.getSender().getName()));
+        }
+        if (duelRequest.getSender().isOnline()) {
+            duelRequest.getSender().sendMessage(this.localeService.getString(GameMessagesLocaleImpl.DUEL_REQUEST_DENIED_SENDER)
+                    .replace("{target}", duelRequest.getTarget().getName()));
+        }
         this.removeDuelRequest(duelRequest);
     }
 
@@ -258,6 +280,15 @@ public class DuelRequestServiceImpl implements DuelRequestService {
                     || (duelRequest.getSender().equals(target) && duelRequest.getTarget().equals(sender)))) {
                 return duelRequest;
             }
+        }
+        return null;
+    }
+
+    @Override
+    public DuelRequest getOutgoingDuelRequest(Player sender, Player target) {
+        for (DuelRequest request : this.duelRequests) {
+            if (!request.hasExpired() && request.getSender().equals(sender)
+                    && request.getTarget().equals(target)) return request;
         }
         return null;
     }
@@ -312,7 +343,7 @@ public class DuelRequestServiceImpl implements DuelRequestService {
             }
         }
 
-        if (getDuelRequest(sender, finalTarget) != null) {
+        if (getOutgoingDuelRequest(sender, finalTarget) != null) {
             sender.sendMessage(this.localeService.getString(GlobalMessagesLocaleImpl.ERROR_DUEL_REQUESTS_ALREADY_PENDING_PARTY));
             return true;
         }
@@ -357,6 +388,13 @@ public class DuelRequestServiceImpl implements DuelRequestService {
                 command,
                 hover
         );
+        TextComponent deny = ClickableUtil.createComponent(
+                this.localeService.getString(isParty ? GameMessagesLocaleImpl.DUEL_REQUEST_RECEIVED_PARTY_DENY_CLICKABLE_FORMAT
+                        : GameMessagesLocaleImpl.DUEL_REQUEST_RECEIVED_SOLO_DENY_CLICKABLE_FORMAT),
+                this.localeService.getString(isParty ? GameMessagesLocaleImpl.DUEL_REQUEST_RECEIVED_PARTY_DENY_CLICKABLE_COMMAND
+                        : GameMessagesLocaleImpl.DUEL_REQUEST_RECEIVED_SOLO_DENY_CLICKABLE_COMMAND).replace("{sender}", sender.getName()),
+                this.localeService.getString(isParty ? GameMessagesLocaleImpl.DUEL_REQUEST_RECEIVED_PARTY_DENY_CLICKABLE_HOVER
+                        : GameMessagesLocaleImpl.DUEL_REQUEST_RECEIVED_SOLO_DENY_CLICKABLE_HOVER).replace("{sender}", sender.getName()));
 
         message.forEach(line -> {
             line = line.replace("{sender}", sender.getName())
@@ -366,7 +404,15 @@ public class DuelRequestServiceImpl implements DuelRequestService {
                     .replace("{party-size}", isParty ? String.valueOf(Objects.requireNonNull(this.profileService.getProfile(sender.getUniqueId()).getParty()).getMembers().size()) : "1");
 
             if (line.contains("{clickable}")) {
-                target.spigot().sendMessage(clickable);
+                TextComponent row = new TextComponent();
+                String[] parts = line.split("\\{clickable}", -1);
+                row.addExtra(new TextComponent(TextComponent.fromLegacyText(CC.translate(parts[0]))));
+                for (int index = 1; index < parts.length; index++) {
+                    row.addExtra(clickable.duplicate());
+                    row.addExtra(deny.duplicate());
+                    row.addExtra(new TextComponent(TextComponent.fromLegacyText(CC.translate(parts[index]))));
+                }
+                target.spigot().sendMessage(row);
             } else {
                 target.sendMessage(CC.translate(line));
             }

@@ -37,12 +37,14 @@ import dev.revere.alley.feature.cosmetic.internal.repository.impl.killmessage.Ki
 import dev.revere.alley.feature.cosmetic.internal.repository.impl.soundeffect.BaseSoundEffect;
 import dev.revere.alley.feature.cosmetic.model.CosmeticType;
 import dev.revere.alley.feature.event.EventService;
+import dev.revere.alley.feature.ffa.FFAService;
 import dev.revere.alley.feature.cooldown.Cooldown;
 import dev.revere.alley.feature.cooldown.CooldownService;
 import dev.revere.alley.feature.cooldown.CooldownType;
 import dev.revere.alley.feature.hotbar.HotbarService;
 import dev.revere.alley.feature.hotbar.HotbarType;
 import dev.revere.alley.feature.kit.Kit;
+import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingBuildImpl;
 import dev.revere.alley.feature.kit.setting.types.combat.KitSettingOldOffhand;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingCampProtectionImpl;
 import dev.revere.alley.feature.kit.setting.types.mode.*;
@@ -88,6 +90,9 @@ import lombok.Getter;
 import lombok.Setter;
 import net.md_5.bungee.api.chat.BaseComponent;
 import org.bukkit.*;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockState;
 import org.bukkit.damage.DamageSource;
@@ -101,6 +106,7 @@ import org.bukkit.scoreboard.DisplaySlot;
 import org.bukkit.scoreboard.Objective;
 import org.bukkit.scoreboard.Scoreboard;
 import org.bukkit.util.Vector;
+import org.bukkit.util.BoundingBox;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -116,6 +122,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 @Getter
 @Setter
 public abstract class Match {
+    private static final NamespacedKey BUILD_INTERACTION_RANGE_MODIFIER =
+            new NamespacedKey(AlleyPlugin.getInstance(), "match-build-interaction-range");
+    private static final double BUILD_INTERACTION_RANGE = 5.5D;
+
     protected final AlleyPlugin plugin = AlleyPlugin.getInstance();
 
     private final Queue queue;
@@ -138,6 +148,7 @@ public abstract class Match {
     private UUID duelRematchToken;
     private boolean affectStatistics = true;
     private boolean deathFeedbackWarningLogged;
+    private boolean ended;
 
     private MatchTask runnable;
     private MatchState state;
@@ -148,6 +159,8 @@ public abstract class Match {
 
     /** Bot difficulty id for a Bot duel, captured while the session still exists. */
     private String botDifficultyId;
+    /** Stable identity after the native Bot and its temporary profile have been removed. */
+    private UUID botPlayerId;
 
     /**
      * Constructor for the AbstractMatch class.
@@ -164,7 +177,7 @@ public abstract class Match {
      */
     public Match(Queue queue, Kit kit, Arena arena, boolean ranked) {
         this.queue = queue;
-        this.kit = Objects.requireNonNull(kit, "Kit cannot be null");
+        this.kit = Objects.requireNonNull(kit, "Kit cannot be null").copyForMatch();
         this.arena = Objects.requireNonNull(arena, "Arena cannot be null");
         this.ranked = ranked;
     }
@@ -173,7 +186,14 @@ public abstract class Match {
         this.matchRatingResult = result;
         // Defeated players already have their inventory snapshot when rating is calculated.
         this.snapshots.forEach(snapshot -> snapshot.setRating(
-                result == null ? null : result.getRating(snapshot.getUuid())));
+                result == null ? null : result.getPlayerRatings().get(snapshot.getUuid())));
+    }
+
+    /** Bot combat ratings are informational and do not enable persistent win/loss or Elo updates. */
+    public boolean supportsMatchRating() {
+        return (this.getParticipants().size() > 1 && (this.affectStatistics || this.teamMatch
+                || this.getParticipants().size() > 2 || this.isPartyMultiplayerMatch()))
+                || (this.botPlayerId != null && this.kit.getBotAiMode() != BotAiMode.GOMOKU);
     }
 
     public boolean isPartyMultiplayerMatch() {
@@ -273,6 +293,11 @@ public abstract class Match {
      * 通过设置状态、更新玩家资料并运行比赛任务来启动比赛。
      */
     public void startMatch() {
+        this.clearArenaDroppedItems();
+        if (this.arena instanceof StandAloneArena standalone) {
+            standalone.getFullPasteFuture().whenComplete((ignored, throwable) ->
+                    Bukkit.getScheduler().runTask(this.plugin, this::clearArenaDroppedItems));
+        }
         this.plugin.getService(DuelRematchService.class).clearForMatch(this);
         this.sendPlayerVersusPlayerMessage();
 
@@ -322,14 +347,16 @@ public abstract class Match {
     }
 
     public void endMatch() {
-        this.clearPearlCooldowns();
-        this.plugin.getService(LuckyBlockService.class).cleanupMatch(this);
-
+        if (this.deferToPrimaryThread(this::endMatch) || this.ended) return;
+        this.ended = true;
         // Delay arena deletion by 3s so the match world stays loaded
         // while MVP music plays and players are still in it.
         org.bukkit.Bukkit.getScheduler().runTaskLater(this.plugin,
                 this::deleteArenaCopyIfStandalone, 60L);
 
+        this.clearPearlCooldowns();
+        this.plugin.getService(LuckyBlockService.class).cleanupMatch(this);
+        this.clearArenaEntities();
         this.getParticipants().forEach(this::finalizeParticipant);
         this.updateParticipantNametags();
 
@@ -541,11 +568,6 @@ public abstract class Match {
                     if (player != null) {
                         Profile profile = this.plugin.getService(ProfileService.class).getProfile(gamePlayer.getUuid());
                         if (profile != null && profile.getMatch() != this) return;
-                        // Clean up legacy combat state when match ends
-                        MatchServiceImpl matchServiceImpl = (MatchServiceImpl) this.plugin.getService(MatchService.class);
-                        if (matchServiceImpl.getLegacyCombatService() != null) {
-                            matchServiceImpl.getLegacyCombatService().removeAll(player);
-                        }
                         finalizePlayer(player);
                     }
                 });
@@ -561,6 +583,8 @@ public abstract class Match {
      *               要收尾的玩家。
      */
     public void finalizePlayer(Player player) {
+        if (player.getUniqueId().equals(this.botPlayerId)) return;
+
         Profile profileBeforeFinalize = this.plugin.getService(ProfileService.class).getProfile(player.getUniqueId());
         if (profileBeforeFinalize != null && profileBeforeFinalize.getMatch() != this) {
             // Play Again can release a player before the match's normal delayed
@@ -570,6 +594,10 @@ public abstract class Match {
 
         VisibilityService visibilityService = this.plugin.getService(VisibilityService.class);
         MusicService musicService = this.plugin.getService(MusicService.class);
+        MatchServiceImpl matchService = (MatchServiceImpl) this.plugin.getService(MatchService.class);
+        if (matchService.getLegacyCombatService() != null) {
+            matchService.getLegacyCombatService().removeAll(player);
+        }
         this.plugin.getService(KnockbackManager.class).clearKnockback(player);
         musicService.stopMusic(player);
         this.updatePlayerProfileForLobby(player);
@@ -590,6 +618,13 @@ public abstract class Match {
         profile.setParty(party);
         HotbarService hotbarService = this.plugin.getService(HotbarService.class);
         visibilityService.updateVisibility(player);
+        MatchGamePlayer departingPlayer = this.getFromAllGamePlayers(player);
+        if (departingPlayer != null && departingPlayer.isDisconnected()) {
+            this.teleportPlayerToSpawn(player);
+            this.startLobbyMusicAfterMvp(player, musicService);
+            return;
+        }
+
         // Bot sessions are removed during match cleanup, before this delayed
         // lobby task executes. Capture the state (including the difficulty id
         // needed to rebuild a Bot rematch paper) while the session still exists.
@@ -801,13 +836,14 @@ public abstract class Match {
     }
 
     private boolean hasMovedToAnotherMatch(UUID uuid) {
-        Profile profile = this.plugin.getService(ProfileService.class).getProfile(uuid);
+        // A removed Bot/offline participant must not be re-created through lazy database loading.
+        Profile profile = this.plugin.getService(ProfileService.class).getProfiles().get(uuid);
         return profile != null && ((profile.getMatch() != null && profile.getMatch() != this)
                 || profile.getFfaMatch() != null);
     }
 
     private void cleanupTasks() {
-        this.runnable.cancel();
+        if (this.runnable != null) this.runnable.cancel();
     }
 
     /**
@@ -861,6 +897,11 @@ public abstract class Match {
         player.updateInventory();
 
         this.kit.applyPotionEffects(player);
+        this.updateBuildInteractionRange(player, kit);
+        player.setHealth(player.getMaxHealth());
+        player.setFoodLevel(20);
+        player.setSaturation(14.0F);
+        player.setExhaustion(0.0F);
     }
 
     /**
@@ -892,7 +933,8 @@ public abstract class Match {
         if (participant == null || gamePlayer == null) {
             return;
         }
-        if (participant.isAllEliminated() && !gamePlayer.isDisconnected()) {
+        if (!gamePlayer.isDisconnected() && (gamePlayer.isDead() || gamePlayer.isEliminated()
+                || participant.isAllEliminated())) {
             return;
         }
 
@@ -917,9 +959,16 @@ public abstract class Match {
 
         player.setVelocity(new Vector());
 
+        // Elimination must be visible even when this death also ends the match.
+        if (gamePlayer.isEliminated() && !gamePlayer.isDisconnected()) {
+            this.becomeDeathSpectator(player);
+        }
+
         if (checkForConclusion(player, killer)) {
             return;
         }
+
+        if (gamePlayer.isEliminated() || gamePlayer.isDisconnected()) return;
 
         if (handleSpectator(player, victimProfile, participant)) {
             gamePlayer.setEliminated(true);
@@ -930,12 +979,10 @@ public abstract class Match {
             return;
         }
 
-        if (gamePlayer.isEliminated()) {
-            return;
-        }
-
         if (this.shouldHandleRegularRespawn(player)) {
-            this.plugin.getServer().getScheduler().runTaskLater(this.plugin, () -> this.handleRespawn(player), 1L);
+            this.plugin.getServer().getScheduler().runTaskLater(this.plugin, () -> {
+                if (this.canRespawn(player)) this.handleRespawn(player);
+            }, 1L);
         }
 
         if (!this.shouldHandleRegularRespawn(player)) {
@@ -984,6 +1031,7 @@ public abstract class Match {
      *         如果到达终点返回 true，否则返回 false。
      */
     public boolean checkForConclusion(Player victim, Player killer) {
+        if (this.state != MatchState.STARTING && this.state != MatchState.RUNNING) return false;
         if (!this.canEndRound()) {
             return false;
         }
@@ -1085,7 +1133,7 @@ public abstract class Match {
      *                    比赛的参与者。
      */
     protected boolean handleSpectator(Player player, Profile profile, GameParticipant<MatchGamePlayer> participant) {
-        Kit matchKit = profile.getMatch().getKit();
+        Kit matchKit = this.kit;
 
         MatchGamePlayer gamePlayer = this.getFromAllGamePlayers(player);
         if (gamePlayer.isDisconnected()) {
@@ -1413,20 +1461,28 @@ public abstract class Match {
         // 待办：要么也处理这种情况，要么我们就不存储团队比赛历史
 
         this.getParticipants().forEach(gameParticipant -> gameParticipant.getAllPlayers().forEach(gamePlayer -> {
+            if (gamePlayer.getUuid().equals(this.botPlayerId)) return;
             Player player = gamePlayer.getTeamPlayer();
             if (player == null) return;
 
             Profile profile = this.plugin.getService(ProfileService.class).getProfile(player.getUniqueId());
 
+            MatchGamePlayer opponent = this.getOpponent(player).getLeader();
             UUID winnerID;
             UUID loserID;
+            String winnerName;
+            String loserName;
 
             if (gamePlayer.isDead()) {
-                winnerID = this.getOpponent(player).getLeader().getUuid();
+                winnerID = opponent.getUuid();
                 loserID = gamePlayer.getUuid();
+                winnerName = opponent.getUsername();
+                loserName = gamePlayer.getUsername();
             } else {
                 winnerID = gamePlayer.getUuid();
-                loserID = this.getOpponent(player).getLeader().getUuid();
+                loserID = opponent.getUuid();
+                winnerName = gamePlayer.getUsername();
+                loserName = opponent.getUsername();
                 playerWinners.add(gamePlayer.getUuid());
             }
 
@@ -1444,6 +1500,9 @@ public abstract class Match {
                     loserID
             );
 
+            matchData.setWinnerName(winnerName);
+            matchData.setLoserName(loserName);
+            matchData.setBotMatch(this.botPlayerId != null);
             if (this.isRanked()) {
                 matchData.setRanked(true);
             }
@@ -1479,14 +1538,15 @@ public abstract class Match {
 
         Snapshot snapshot = new Snapshot(player, !gamePlayer.isDead());
         snapshot.setRating(this.matchRatingResult == null ? null
-                : this.matchRatingResult.getRating(gamePlayer.getUuid()));
-        if (this.isRanked()) gamePlayer.setRatingSnapshot(snapshot);
+                : this.matchRatingResult.getPlayerRatings().get(gamePlayer.getUuid()));
+        if (this.supportsMatchRating()) gamePlayer.setRatingSnapshot(snapshot);
         if (gamePlayer.isDisconnected() || this.snapshots.stream()
                 .anyMatch(existing -> existing.getUuid().equals(player.getUniqueId()))) {
             return;
         }
 
-        snapshot.setOpponent(this.getOpponent(player).getLeader().getUuid());
+        GameParticipant<MatchGamePlayer> opponent = this.getOpponent(player);
+        snapshot.setOpponent(opponent == null ? null : opponent.getLeader().getUuid());
         snapshot.setLongestCombo(gamePlayer.getData().getLongestCombo());
         snapshot.setTotalHits(gamePlayer.getData().getHits());
         snapshot.setThrownPotions(gamePlayer.getData().getThrownPotions());
@@ -1495,6 +1555,9 @@ public abstract class Match {
         snapshot.setBlockedHits(gamePlayer.getData().getBlockedHits());
         snapshot.setWTapAttempts(gamePlayer.getData().getWTapAttempts());
         snapshot.setWTapSuccesses(gamePlayer.getData().getWTapSuccesses());
+        snapshot.setJumpResets(gamePlayer.getData().getJumpResets());
+        snapshot.setAimAttempts(gamePlayer.getData().getAimAttempts());
+        snapshot.setAimSuccesses(gamePlayer.getData().getAimSuccesses());
         snapshot.setRegen(gamePlayer.getData().getRegen());
 
         // Highest CPS uses the real-time session max (reset at match start); average combat CPS
@@ -1763,15 +1826,25 @@ public abstract class Match {
         player.setAllowFlight(true);
         player.setFlying(true);
 
-        MatchGamePlayer gamePlayer = this.getGamePlayer(player);
-        if (gamePlayer != null) {
-            gamePlayer.setDead(false);
-        }
-
         Location spawnLocation = this.arena.getCenter();
         ListenerUtil.teleportAndClearSpawn(player, spawnLocation);
 
         new MatchRespawnTask(player, this, 3).runTaskTimer(this.plugin, 0L, 20L);
+    }
+
+    public boolean canRespawn(Player player) {
+        Profile profile = this.plugin.getService(ProfileService.class).getProfiles().get(player.getUniqueId());
+        MatchGamePlayer gamePlayer = this.getFromAllGamePlayers(player);
+        return player.isOnline() && profile != null && profile.getMatch() == this
+                && profile.getState() == ProfileState.PLAYING
+                && !this.ended && this.state != null && this.state != MatchState.ENDING_MATCH
+                && gamePlayer != null && !gamePlayer.isDisconnected() && !gamePlayer.isEliminated();
+    }
+
+    protected void completeRespawn(Player player) {
+        this.getFromAllGamePlayers(player).setDead(false);
+        MatchListener.clearDeadPlayerPickupBlock(player);
+        this.plugin.getService(CombatService.class).removeLastAttacker(player, true);
     }
 
     /**
@@ -2326,7 +2399,7 @@ public abstract class Match {
      *                   要移除的方块状态。
      */
     public void removeBlockFromPlacedBlocksMap(BlockState blockState, Location location) {
-        this.placedBlocks.remove(blockState, location);
+        this.placedBlocks.values().removeIf(location::equals);
     }
 
     public void addBlockToBrokenBlocksMap(BlockState blockState, Location location) {
@@ -2404,6 +2477,7 @@ public abstract class Match {
     }
 
     private void updatePlayerProfileForLobby(Player player) {
+        clearBuildInteractionRange(player);
         ProfileService profileService = this.plugin.getService(ProfileService.class);
         Profile profile = profileService.getProfile(player.getUniqueId());
 
@@ -2415,6 +2489,81 @@ public abstract class Match {
         if (matchServiceImpl.getLegacyCombatService() != null) {
             matchServiceImpl.getLegacyCombatService().removeAll(player);
         }
+    }
+
+    private void updateBuildInteractionRange(Player player, Kit kit) {
+        AttributeInstance attribute = player.getAttribute(Attribute.BLOCK_INTERACTION_RANGE);
+        if (attribute == null) return;
+
+        AttributeModifier existing = attribute.getModifier(BUILD_INTERACTION_RANGE_MODIFIER);
+        if (existing != null) attribute.removeModifier(existing);
+        if (!kit.isSettingEnabled(KitSettingBuildImpl.class)) return;
+
+        double additionalRange = BUILD_INTERACTION_RANGE - attribute.getValue();
+        if (additionalRange > 0.0D) {
+            attribute.addTransientModifier(new AttributeModifier(
+                    BUILD_INTERACTION_RANGE_MODIFIER, additionalRange, AttributeModifier.Operation.ADD_NUMBER));
+        }
+    }
+
+    public static void clearBuildInteractionRange(Player player) {
+        if (player == null) return;
+        AttributeInstance attribute = player.getAttribute(Attribute.BLOCK_INTERACTION_RANGE);
+        if (attribute == null) return;
+        AttributeModifier modifier = attribute.getModifier(BUILD_INTERACTION_RANGE_MODIFIER);
+        if (modifier != null) attribute.removeModifier(modifier);
+    }
+
+    private void clearArenaDroppedItems() {
+        Location minimum = this.arena.getMinimum();
+        Location maximum = this.arena.getMaximum();
+        if (minimum == null || maximum == null || minimum.getWorld() == null
+                || minimum.getWorld() != maximum.getWorld()) return;
+
+        minimum.getWorld().getEntitiesByClass(org.bukkit.entity.Item.class).stream()
+                .filter(item -> isWithinArena(item.getLocation(), minimum, maximum))
+                .forEach(org.bukkit.entity.Item::remove);
+    }
+
+    private void clearArenaEntities() {
+        Location minimum = this.arena.getMinimum();
+        Location maximum = this.arena.getMaximum();
+        if (minimum == null || maximum == null || minimum.getWorld() == null
+                || minimum.getWorld() != maximum.getWorld()) return;
+
+        double margin = this.plugin.getService(ConfigService.class).getSettingsConfig()
+                .getDouble("game.arena-entity-cleanup-margin", 8.0D);
+        margin = Double.isFinite(margin) ? Math.max(0.0D, margin) : 8.0D;
+        Location lower = new Location(minimum.getWorld(),
+                Math.min(minimum.getX(), maximum.getX()) - margin,
+                minimum.getWorld().getMinHeight(),
+                Math.min(minimum.getZ(), maximum.getZ()) - margin);
+        Location upper = new Location(minimum.getWorld(),
+                Math.max(minimum.getX(), maximum.getX()) + margin,
+                minimum.getWorld().getMaxHeight(),
+                Math.max(minimum.getZ(), maximum.getZ()) + margin);
+        List<Arena> otherArenas = new ArrayList<>();
+        this.plugin.getService(MatchService.class).getMatches().stream()
+                .filter(match -> match != this).map(Match::getArena).forEach(otherArenas::add);
+        this.plugin.getService(FFAService.class).getMatches().stream()
+                .map(dev.revere.alley.feature.ffa.FFAMatch::getArena).forEach(otherArenas::add);
+        minimum.getWorld().getNearbyEntities(BoundingBox.of(lower, upper)).stream()
+                .filter(entity -> !(entity instanceof Player))
+                .filter(entity -> this.isWithinArena(entity.getLocation(), lower, upper))
+                .filter(entity -> otherArenas.stream().noneMatch(other -> other.getMinimum() != null
+                        && other.getMaximum() != null && this.isWithinArena(entity.getLocation(),
+                        other.getMinimum(), other.getMaximum())))
+                .forEach(org.bukkit.entity.Entity::remove);
+    }
+
+    private boolean isWithinArena(Location location, Location minimum, Location maximum) {
+        if (location.getWorld() != minimum.getWorld()) return false;
+        return location.getBlockX() >= Math.min(minimum.getBlockX(), maximum.getBlockX())
+                && location.getBlockX() <= Math.max(minimum.getBlockX(), maximum.getBlockX())
+                && location.getBlockY() >= Math.min(minimum.getBlockY(), maximum.getBlockY())
+                && location.getBlockY() <= Math.max(minimum.getBlockY(), maximum.getBlockY())
+                && location.getBlockZ() >= Math.min(minimum.getBlockZ(), maximum.getBlockZ())
+                && location.getBlockZ() <= Math.max(minimum.getBlockZ(), maximum.getBlockZ());
     }
 
     /** Finish party elimination before result handlers can change profiles or inventories. */
@@ -2438,6 +2587,7 @@ public abstract class Match {
 
     private void becomeDeathSpectator(Player player) {
         this.setupSpectatorProfile(player);
+        this.plugin.getService(VisibilityService.class).updateVisibility(player);
         // Inventory/profile cleanup is synchronous; only presentation waits one tick.
         player.setAllowFlight(true);
         player.setFlying(true);

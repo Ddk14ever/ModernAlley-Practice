@@ -19,7 +19,7 @@ import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * Populates every chest in a dedicated SkyWars arena from an administrator-selected resource kit.
+ * Populates normal and trapped chests from their independently selected resource kits.
  * Bukkit block and inventory access in this class must run on the server thread.
  */
 public final class SkyWarsLoot {
@@ -45,9 +45,9 @@ public final class SkyWarsLoot {
         return resourceItems;
     }
 
-    public static int populateAllChests(Arena arena, Kit resourceKit) {
+    public static int populateAllChests(Arena arena, Kit normalResourceKit, Kit premiumResourceKit) {
         if (arena == null || arena.getMinimum() == null || arena.getMaximum() == null) return 0;
-        if (!isUsableResourceKit(resourceKit)) return 0;
+        if (!isUsableResourceKit(normalResourceKit) || !isUsableResourceKit(premiumResourceKit)) return 0;
 
         Location first = arena.getMinimum();
         Location second = arena.getMaximum();
@@ -66,10 +66,12 @@ public final class SkyWarsLoot {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
                     Block block = first.getWorld().getBlockAt(x, y, z);
+                    if (block.getType() != Material.CHEST && block.getType() != Material.TRAPPED_CHEST) continue;
                     if (!(block.getState() instanceof Chest chest)) continue;
                     if (!populatedChests.add(getChestKey(chest))) continue;
 
-                    populateChest(chest, resourceKit);
+                    populateChest(chest, block.getType() == Material.TRAPPED_CHEST
+                            ? premiumResourceKit : normalResourceKit);
                     chestCount++;
                 }
             }
@@ -95,6 +97,7 @@ public final class SkyWarsLoot {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
                     Block block = first.getWorld().getBlockAt(x, y, z);
+                    if (block.getType() != Material.CHEST && block.getType() != Material.TRAPPED_CHEST) continue;
                     if (block.getState() instanceof Chest chest) {
                         chests.add(getChestKey(chest));
                     }
@@ -105,8 +108,16 @@ public final class SkyWarsLoot {
     }
 
     private static void populateChest(Chest chest, Kit resourceKit) {
+        // Update loot tables before writing the live inventory. Updating the old block-state
+        // snapshot afterwards would replace the freshly generated contents with its old items.
+        InventoryHolder holder = chest.getInventory().getHolder();
+        if (holder instanceof DoubleChest doubleChest) {
+            if (doubleChest.getLeftSide() instanceof Chest left) clearLootTable(left);
+            if (doubleChest.getRightSide() instanceof Chest right) clearLootTable(right);
+        } else {
+            clearLootTable(chest);
+        }
         Inventory inventory = chest.getInventory();
-        chest.setLootTable(null);
         inventory.clear();
 
         List<ItemStack> contents = selectContents(resourceKit);
@@ -119,6 +130,10 @@ public final class SkyWarsLoot {
         for (int index = 0; index < contents.size(); index++) {
             inventory.setItem(slots.get(index), contents.get(index));
         }
+    }
+
+    private static void clearLootTable(Chest chest) {
+        chest.setLootTable(null);
         chest.update(true, false);
     }
 

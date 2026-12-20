@@ -1,22 +1,18 @@
 package dev.revere.alley.feature.bot.entity;
 
 import com.mojang.authlib.GameProfile;
-import com.mojang.authlib.properties.Property;
 import dev.revere.alley.AlleyPlugin;
+import dev.revere.alley.feature.bot.BotSkinProperty;
 import dev.revere.alley.feature.knockback.KnockbackManager;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
-import org.bukkit.profile.PlayerProfile;
-import org.bukkit.profile.PlayerTextures;
 import org.bukkit.util.Vector;
 
-import java.nio.charset.StandardCharsets;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collection;
-import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -98,7 +94,7 @@ public final class NativeBotPlayer {
         return spawn(location, name, ping, null);
     }
 
-    public static NativeBotPlayer spawn(Location location, String name, int ping, PlayerProfile skinProfile) {
+    public static NativeBotPlayer spawn(Location location, String name, int ping, BotSkinProperty skinProfile) {
         if (!isSupported()) throw new IllegalStateException(unsupportedReason());
         if (location.getWorld() == null) throw new IllegalArgumentException("Bot location has no world");
 
@@ -128,7 +124,13 @@ public final class NativeBotPlayer {
 
             String profileName = sanitizeName(name);
             GameProfile profile = new GameProfile(UUID.randomUUID(), profileName);
-            applySkin(profile, skinProfile);
+            try {
+                profile = applySkin(profile, skinProfile);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
+                AlleyPlugin.getInstance().getLogger().warning(
+                        "Could not apply the custom skin to bot " + profileName
+                                + ". Starting it with the default skin: " + exception.getMessage());
+            }
             Constructor<?> playerConstructor = serverPlayerClass.getConstructor(
                     minecraftServerClass, serverLevelClass, GameProfile.class, clientInformationClass);
             handle = playerConstructor.newInstance(server, level, profile, clientInformation);
@@ -183,14 +185,87 @@ public final class NativeBotPlayer {
         }
     }
 
-    private static void applySkin(GameProfile profile, PlayerProfile skinProfile) {
-        if (skinProfile == null || skinProfile.getTextures().getSkin() == null) return;
-        String metadata = skinProfile.getTextures().getSkinModel() == PlayerTextures.SkinModel.SLIM
-                ? ",\"metadata\":{\"model\":\"slim\"}" : "";
-        String json = "{\"textures\":{\"SKIN\":{\"url\":\""
-                + skinProfile.getTextures().getSkin() + "\"" + metadata + "}}}";
-        String value = Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
-        profile.getProperties().put("textures", new Property("textures", value));
+    private static GameProfile applySkin(GameProfile profile, BotSkinProperty skinProfile)
+            throws ReflectiveOperationException {
+        if (skinProfile == null || skinProfile.value() == null || skinProfile.value().isBlank()) return profile;
+
+        ClassLoader classLoader = profile.getClass().getClassLoader();
+        Class<?> propertyClass = Class.forName(
+                "com.mojang.authlib.properties.Property", true, classLoader);
+        Object textureProperty = skinProfile.signature() == null || skinProfile.signature().isBlank()
+                ? propertyClass.getConstructor(String.class, String.class)
+                .newInstance("textures", skinProfile.value())
+                : propertyClass.getConstructor(String.class, String.class, String.class)
+                .newInstance("textures", skinProfile.value(), skinProfile.signature());
+
+        try {
+            Class<?> multimapClass = Class.forName("com.google.common.collect.HashMultimap", true, classLoader);
+            Object properties = multimapClass.getMethod("create").invoke(null);
+            multimapClass.getMethod("put", Object.class, Object.class).invoke(properties, "textures", textureProperty);
+            Class<?> propertyMapClass = Class.forName(
+                    "com.mojang.authlib.properties.PropertyMap", true, classLoader);
+            Object propertyMap = propertyMapClass.getConstructor(
+                    Class.forName("com.google.common.collect.Multimap", true, classLoader)).newInstance(properties);
+            UUID profileId = (UUID) invokeProfileAccessor(profile, "id", "getId");
+            String profileName = (String) invokeProfileAccessor(profile, "name", "getName");
+            return (GameProfile) profile.getClass().getConstructor(UUID.class, String.class, propertyMapClass)
+                    .newInstance(profileId, profileName, propertyMap);
+        } catch (NoSuchMethodException exception) {
+            applySkinToMutableProfile(profile, textureProperty, propertyClass);
+            return profile;
+        }
+    }
+
+    private static Object invokeProfileAccessor(GameProfile profile, String... names)
+            throws ReflectiveOperationException {
+        for (String name : names) {
+            try {
+                return profile.getClass().getMethod(name).invoke(profile);
+            } catch (NoSuchMethodException ignored) {
+                // Authlib changed from JavaBean getters to record component accessors.
+            }
+        }
+        throw new NoSuchMethodException("Authlib GameProfile has no compatible accessor");
+    }
+
+    private static void applySkinToMutableProfile(GameProfile profile, Object textureProperty, Class<?> propertyClass)
+            throws ReflectiveOperationException {
+        Object properties = getProfileProperties(profile);
+        if (properties instanceof Map<?, ?> propertyMap) {
+            putMapProperty(propertyMap, "textures", textureProperty);
+            return;
+        }
+
+        for (Method method : properties.getClass().getMethods()) {
+            Class<?>[] parameterTypes = method.getParameterTypes();
+            if (!method.getName().equals("put") || parameterTypes.length != 2
+                    || !parameterTypes[0].isAssignableFrom(String.class)
+                    || !parameterTypes[1].isAssignableFrom(propertyClass)) {
+                continue;
+            }
+            method.invoke(properties, "textures", textureProperty);
+            return;
+        }
+        throw new NoSuchMethodException("Authlib profile properties has no compatible put method");
+    }
+
+    private static Object getProfileProperties(GameProfile profile) throws ReflectiveOperationException {
+        for (String accessor : List.of("properties", "getProperties")) {
+            try {
+                return profile.getClass().getMethod(accessor).invoke(profile);
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
+        try {
+            return getField(profile, "properties");
+        } catch (NoSuchFieldException exception) {
+            throw new NoSuchMethodException("Authlib profile has no properties accessor or field");
+        }
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static void putMapProperty(Map<?, ?> properties, String key, Object value) {
+        ((Map) properties).put(key, value);
     }
 
     public static void remove(Player player) {

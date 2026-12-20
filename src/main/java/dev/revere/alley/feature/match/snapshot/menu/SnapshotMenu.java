@@ -124,6 +124,8 @@ public class SnapshotMenu extends Menu {
                         .replaceAll("\\{regen}", String.valueOf((int) Math.round(this.snapshot.getRegen())))
                         .replaceAll("\\{w_taps}", String.valueOf(this.snapshot.getWTapPercentage()))
                         .replaceAll("\\{highest_combat_cps}", String.valueOf(this.snapshot.getHighestCombatCps()))
+                        .replaceAll("\\{aim_accuracy}", String.valueOf(this.snapshot.getAimAccuracy()))
+                        .replaceAll("\\{jump_resets}", String.valueOf(this.snapshot.getJumpResets()))
                         .replace("{rating}", rating)
                 ).collect(Collectors.toList()),
 

@@ -55,9 +55,14 @@ public final class BotCustomInputListener implements Listener {
             new CustomBotMenu(pending.kit()).openMenu(player);
             return;
         }
-        if (!CustomBotProfile.isValidName(input)) {
+        boolean validInput = pending.type() == InputType.SKIN
+                ? CustomBotProfile.isValidSkinIdentifier(input)
+                : CustomBotProfile.isValidName(input);
+        if (!validInput) {
             PENDING.put(player.getUniqueId(), pending);
-            player.sendMessage(CC.translate("&cUse 1-16 letters, numbers, or underscores. Try again or type cancel."));
+            player.sendMessage(CC.translate(pending.type() == InputType.SKIN
+                    ? "&cEnter a Java player name or UUID. Try again or type cancel."
+                    : "&cUse 1-16 letters, numbers, or underscores. Try again or type cancel."));
             return;
         }
 
@@ -88,8 +93,22 @@ public final class BotCustomInputListener implements Listener {
                 Bukkit.getScheduler().runTask(AlleyPlugin.getInstance(), () -> {
                     if (!player.isOnline()) return;
                     if (throwable != null || skin == null) {
+                        if (service.isSkinLookupRateLimited(throwable)) {
+                            finalCustom.setSkinName(input);
+                            service.queueCustomProfileSave(profile);
+                            player.sendMessage(CC.translate(
+                                    "&eSaved skin name &6" + input
+                                            + "&e. Mojang is temporarily rate-limiting lookups, so this skin may not load until lookups recover."));
+                            new CustomBotMenu(pending.kit()).openMenu(player);
+                            return;
+                        }
                         PENDING.put(player.getUniqueId(), pending);
-                        player.sendMessage(CC.translate("&cThat premium player or skin could not be found. Try again or type cancel."));
+                        player.sendMessage(CC.translate(
+                                service.isSkinTextureMissing(throwable)
+                                        ? "&cNo skin profile was returned for that player. Try another player or type cancel."
+                                        : service.isSkinLookupNotFound(throwable)
+                                                ? "&cThat Java player could not be found. Try again or type cancel."
+                                                : "&cThe skin lookup failed temporarily. Try again in a moment or type cancel."));
                         return;
                     }
                     finalCustom.setSkinName(input);

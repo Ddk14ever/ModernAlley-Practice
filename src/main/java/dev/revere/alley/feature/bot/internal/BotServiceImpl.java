@@ -6,6 +6,9 @@ import com.comphenix.protocol.events.ListenerPriority;
 import com.comphenix.protocol.events.PacketAdapter;
 import com.comphenix.protocol.events.PacketEvent;
 import com.comphenix.protocol.wrappers.EnumWrappers;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Updates;
 import dev.revere.alley.AlleyPlugin;
@@ -21,6 +24,7 @@ import dev.revere.alley.feature.arena.Arena;
 import dev.revere.alley.feature.arena.ArenaService;
 import dev.revere.alley.feature.bot.BotDifficultyProfile;
 import dev.revere.alley.feature.bot.BotAiMode;
+import dev.revere.alley.feature.bot.BotSkinProperty;
 import dev.revere.alley.feature.bot.BotService;
 import dev.revere.alley.feature.bot.CustomBotProfile;
 import dev.revere.alley.feature.bot.entity.NativeBotPlayer;
@@ -39,10 +43,15 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.profile.PlayerProfile;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -51,6 +60,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -58,6 +68,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 @Service(provides = BotService.class, priority = 230)
 public class BotServiceImpl implements BotService {
+    private static final HttpClient SKIN_HTTP_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(4)).build();
     private static final String[] BOT_HUMANIZATION_KEYS = {
             "click-jitter", "misclick-chance", "aim-smoothing",
             "switch-delay-ticks", "crit-chance", "blockhit-rate"
@@ -67,7 +79,7 @@ public class BotServiceImpl implements BotService {
     private final Map<UUID, BotMatchSession> entitySessions = new ConcurrentHashMap<>();
     private final Set<UUID> openInventories = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingStarts = ConcurrentHashMap.newKeySet();
-    private final Map<String, CompletableFuture<PlayerProfile>> skinProfiles = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<BotSkinProperty>> skinProfiles = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> customSaveTasks = new ConcurrentHashMap<>();
     private PacketAdapter inventoryPacketListener;
 
@@ -299,7 +311,9 @@ public class BotServiceImpl implements BotService {
                         pendingStarts.remove(player.getUniqueId());
                         if (!player.isOnline()) return;
                         if (throwable != null || skin == null) {
-                            player.sendMessage(CC.translate("&cCould not load that premium player's skin."));
+                            player.sendMessage(CC.translate(
+                                    "&eCould not retrieve the custom skin. Starting this match with the default bot skin."));
+                            startPreparedMatch(player, kit, difficulty, config, null);
                             return;
                         }
                         startPreparedMatch(player, kit, difficulty, config, skin);
@@ -310,7 +324,7 @@ public class BotServiceImpl implements BotService {
     }
 
     private boolean startPreparedMatch(Player player, Kit kit, BotDifficultyProfile difficulty,
-                                       FileConfiguration config, PlayerProfile skinProfile) {
+                                       FileConfiguration config, BotSkinProperty skinProfile) {
         Profile profile = AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(player.getUniqueId());
         if (!player.isOnline() || profile == null || profile.getState() != ProfileState.LOBBY
                 || profile.getMatch() != null || profile.getQueueProfile() != null
@@ -345,27 +359,170 @@ public class BotServiceImpl implements BotService {
         return true;
     }
 
-    public CompletableFuture<PlayerProfile> resolveSkin(String skinName) {
-        if (!CustomBotProfile.isValidName(skinName)) {
-            return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid premium player ID"));
+    public CompletableFuture<BotSkinProperty> resolveSkin(String skinName) {
+        if (!CustomBotProfile.isValidSkinIdentifier(skinName)) {
+            return CompletableFuture.failedFuture(new SkinLookupNotFoundException("Invalid Java player name or UUID"));
         }
         String key = skinName.toLowerCase(java.util.Locale.ROOT);
-        CompletableFuture<PlayerProfile> cached = skinProfiles.get(key);
+        CompletableFuture<BotSkinProperty> cached = skinProfiles.get(key);
         if (cached != null) return cached;
 
-        CompletableFuture<PlayerProfile> created = Bukkit.createPlayerProfile(skinName).update()
-                .thenApply(profile -> {
-                    if (profile == null || profile.getTextures().getSkin() == null) {
-                        throw new CompletionException(new IllegalArgumentException("Premium skin not found"));
-                    }
-                    return (PlayerProfile) profile;
-                });
-        CompletableFuture<PlayerProfile> raced = skinProfiles.putIfAbsent(key, created);
+        Plugin skinsRestorer = Bukkit.getPluginManager().getPlugin("SkinsRestorer");
+        CompletableFuture<BotSkinProperty> created = skinsRestorer != null && skinsRestorer.isEnabled()
+                ? CompletableFuture.supplyAsync(() -> resolveSkinWithSkinsRestorer(skinsRestorer, skinName))
+                        .exceptionallyCompose(exception -> resolveSkinWithMojang(skinName)
+                                .exceptionallyCompose(fallback -> resolveSkinWithPaper(skinName)))
+                : resolveSkinWithMojang(skinName)
+                        .exceptionallyCompose(exception -> resolveSkinWithPaper(skinName));
+        CompletableFuture<BotSkinProperty> raced = skinProfiles.putIfAbsent(key, created);
         if (raced != null) return raced;
         created.whenComplete((profile, throwable) -> {
             if (throwable != null) skinProfiles.remove(key, created);
         });
         return created;
+    }
+
+    private CompletableFuture<BotSkinProperty> resolveSkinWithMojang(String identifier) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                String profileId;
+                try {
+                    profileId = UUID.fromString(identifier).toString().replace("-", "");
+                } catch (IllegalArgumentException ignored) {
+                    String encodedName = java.net.URLEncoder.encode(identifier, StandardCharsets.UTF_8);
+                    JsonObject profile = getJson("https://api.mojang.com/users/profiles/minecraft/" + encodedName);
+                    profileId = profile.get("id").getAsString();
+                }
+
+                JsonObject profile = getJson("https://sessionserver.mojang.com/session/minecraft/profile/"
+                        + profileId + "?unsigned=false");
+                JsonArray properties = profile.getAsJsonArray("properties");
+                for (int i = 0; i < properties.size(); i++) {
+                    JsonObject property = properties.get(i).getAsJsonObject();
+                    if (!"textures".equals(property.get("name").getAsString())) continue;
+                    String value = property.get("value").getAsString();
+                    String signature = property.has("signature") ? property.get("signature").getAsString() : "";
+                    if (!value.isBlank()) return new BotSkinProperty(value, signature);
+                }
+                throw new SkinTextureMissingException();
+            } catch (Exception exception) {
+                throw new CompletionException(exception);
+            }
+        });
+    }
+
+    private JsonObject getJson(String url) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(6))
+                .header("Accept", "application/json")
+                .header("User-Agent", "AlleyPractice/" + AlleyPlugin.getInstance().getDescription().getVersion())
+                .GET().build();
+        HttpResponse<String> response = SKIN_HTTP_CLIENT.send(request,
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new IllegalStateException("Mojang skin lookup returned HTTP " + response.statusCode());
+        }
+        return JsonParser.parseString(response.body()).getAsJsonObject();
+    }
+
+    private CompletableFuture<BotSkinProperty> resolveSkinWithPaper(String skinName) {
+        PlayerProfile lookupProfile = createSkinLookupProfile(skinName);
+        return lookupProfile.update().thenApply(profile -> {
+            if (profile == null || profile.getUniqueId() == null || profile.getName() == null) {
+                throw new CompletionException(new SkinLookupNotFoundException("Java player not found"));
+            }
+            if (profile.getTextures().getSkin() == null) {
+                throw new CompletionException(new SkinTextureMissingException());
+            }
+            String metadata = profile.getTextures().getSkinModel()
+                    == org.bukkit.profile.PlayerTextures.SkinModel.SLIM
+                    ? ",\"metadata\":{\"model\":\"slim\"}" : "";
+            String json = "{\"textures\":{\"SKIN\":{\"url\":\""
+                    + profile.getTextures().getSkin() + "\"" + metadata + "}}}";
+            String value = java.util.Base64.getEncoder().encodeToString(
+                    json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return new BotSkinProperty(value, "");
+        });
+    }
+
+    private BotSkinProperty resolveSkinWithSkinsRestorer(Plugin skinsRestorer, String skinName) {
+        try {
+            ClassLoader classLoader = skinsRestorer.getClass().getClassLoader();
+            Class<?> providerClass = Class.forName("net.skinsrestorer.api.SkinsRestorerProvider", true, classLoader);
+            Object api = providerClass.getMethod("get").invoke(null);
+            Class<?> apiClass = Class.forName("net.skinsrestorer.api.SkinsRestorer", true, classLoader);
+            Object skinStorage = apiClass.getMethod("getSkinStorage").invoke(api);
+            Class<?> storageClass = Class.forName("net.skinsrestorer.api.storage.SkinStorage", true, classLoader);
+            Object result = storageClass.getMethod("getPlayerSkin", String.class, boolean.class)
+                    .invoke(skinStorage, skinName, true);
+            if (!(result instanceof java.util.Optional<?> optional) || optional.isEmpty()) {
+                throw new SkinTextureMissingException();
+            }
+            Object skinData = optional.get();
+            Class<?> resultClass = Class.forName(
+                    "net.skinsrestorer.api.property.MojangSkinDataResult", true, classLoader);
+            Object property = resultClass.getMethod("getSkinProperty").invoke(skinData);
+            Class<?> propertyClass = Class.forName(
+                    "net.skinsrestorer.api.property.SkinProperty", true, classLoader);
+            String value = (String) propertyClass.getMethod("getValue").invoke(property);
+            String signature = (String) propertyClass.getMethod("getSignature").invoke(property);
+            if (value == null || value.isBlank()) throw new SkinTextureMissingException();
+            return new BotSkinProperty(value, signature == null ? "" : signature);
+        } catch (java.lang.reflect.InvocationTargetException exception) {
+            Throwable cause = exception.getCause();
+            if (cause instanceof RuntimeException runtimeException) throw runtimeException;
+            throw new CompletionException(cause == null ? exception : cause);
+        } catch (ReflectiveOperationException exception) {
+            throw new CompletionException(new IllegalStateException(
+                    "Could not access the SkinsRestorer API", exception));
+        }
+    }
+
+    private PlayerProfile createSkinLookupProfile(String skinIdentifier) {
+        try {
+            return Bukkit.createProfile(UUID.fromString(skinIdentifier));
+        } catch (IllegalArgumentException exception) {
+            return Bukkit.createProfile(skinIdentifier);
+        }
+    }
+
+    public boolean isSkinLookupNotFound(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current instanceof SkinLookupNotFoundException) return true;
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    public boolean isSkinTextureMissing(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current instanceof SkinTextureMissingException) return true;
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    public boolean isSkinLookupRateLimited(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current.toString().contains("429")) return true;
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private static class SkinLookupNotFoundException extends IllegalArgumentException {
+        private SkinLookupNotFoundException(String message) {
+            super(message);
+        }
+    }
+
+    private static final class SkinTextureMissingException extends SkinLookupNotFoundException {
+        private SkinTextureMissingException() {
+            super("Player has no skin texture");
+        }
     }
 
     public void queueCustomProfileSave(Profile profile) {

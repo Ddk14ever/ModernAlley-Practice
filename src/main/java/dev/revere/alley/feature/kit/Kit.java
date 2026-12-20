@@ -47,6 +47,7 @@ public class Kit {
     private String hideAndSeekSeekerKit;
     private String hideAndSeekHiderKit;
     private String skyWarsResourceKit;
+    private String skyWarsPremiumResourceKit;
     private String luckyBlockGreenKit;
     private String luckyBlockBlueKit;
     private String luckyBlockYellowKit;
@@ -113,6 +114,7 @@ public class Kit {
         this.hideAndSeekSeekerKit = "";
         this.hideAndSeekHiderKit = "";
         this.skyWarsResourceKit = "";
+        this.skyWarsPremiumResourceKit = "";
         this.luckyBlockGreenKit = "";
         this.luckyBlockBlueKit = "";
         this.luckyBlockYellowKit = "";
@@ -145,6 +147,47 @@ public class Kit {
             item.setItemMeta(damageable);
         }
         return item;
+    }
+
+    /** Captures the kit used by one match so editor changes apply to future matches. */
+    public Kit copyForMatch() {
+        Kit copy = new Kit(this.name, this.displayName, this.description, this.disclaimer,
+                this.menuTitle, this.category, this.icon, this.durability,
+                copyItems(this.items), copyItems(this.armor), copyItems(this.editorItems));
+        copy.enabled = this.enabled;
+        copy.editable = this.editable;
+        copy.iconItem = this.iconItem == null ? null : this.iconItem.clone();
+        copy.offhand = this.offhand == null ? null : this.offhand.clone();
+        copy.ffaArenaName = this.ffaArenaName;
+        copy.ffaEnabled = this.ffaEnabled;
+        copy.ffaSlot = this.ffaSlot;
+        copy.maxFfaPlayers = this.maxFfaPlayers;
+        copy.hideAndSeekSeekerKit = this.hideAndSeekSeekerKit;
+        copy.hideAndSeekHiderKit = this.hideAndSeekHiderKit;
+        copy.skyWarsResourceKit = this.skyWarsResourceKit;
+        copy.skyWarsPremiumResourceKit = this.skyWarsPremiumResourceKit;
+        copy.luckyBlockGreenKit = this.luckyBlockGreenKit;
+        copy.luckyBlockBlueKit = this.luckyBlockBlueKit;
+        copy.luckyBlockYellowKit = this.luckyBlockYellowKit;
+        copy.botAiMode = this.botAiMode;
+        copy.knockbackProfile = this.knockbackProfile;
+        copy.potionEffects.addAll(this.potionEffects);
+        for (KitSetting setting : this.kitSettings) {
+            try {
+                KitSetting captured = setting.getClass().getDeclaredConstructor().newInstance();
+                captured.setEnabled(setting.isEnabled());
+                captured.setValue(setting.getValue());
+                copy.addKitSetting(captured);
+            } catch (ReflectiveOperationException exception) {
+                throw new IllegalStateException("Cannot capture kit setting " + setting.getName(), exception);
+            }
+        }
+        return copy;
+    }
+
+    private static ItemStack[] copyItems(ItemStack[] items) {
+        return items == null ? null : java.util.Arrays.stream(items)
+                .map(item -> item == null ? null : item.clone()).toArray(ItemStack[]::new);
     }
 
     /**

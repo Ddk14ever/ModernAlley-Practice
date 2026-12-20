@@ -12,10 +12,15 @@ import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * @author Emmy
@@ -205,19 +210,120 @@ public class ConfigServiceImpl implements ConfigService {
 
         FileConfiguration config = YamlConfiguration.loadConfiguration(configFile);
         if ("menus.yml".equals(fileName)) this.migrateSnapshotRatingLore(configFile, config);
+        if ("messages/game-messages.yml".equals(fileName)) this.migrateMatchResultMessages(configFile, config);
+        if ("rating.yml".equals(fileName)) this.migrateRatingSettings(configFile, config);
+        if ("providers/scoreboard.yml".equals(fileName)) this.migrateEventScoreboard(configFile, config);
         this.fileConfigurations.put(fileName, config);
+    }
+
+    private void migrateEventScoreboard(File configFile, FileConfiguration config) {
+        try (InputStream resource = this.plugin.getResource("providers/scoreboard.yml")) {
+            if (resource == null) return;
+            YamlConfiguration defaults = YamlConfiguration.loadConfiguration(
+                    new InputStreamReader(resource, StandardCharsets.UTF_8));
+            boolean changed = false;
+            for (String phase : List.of("waiting", "starting", "running")) {
+                String path = "scoreboard.lines.event." + phase;
+                if (config.contains(path)) continue;
+                String tournamentPhase = "running".equals(phase) ? "waiting" : phase;
+                List<String> template = config.getStringList("scoreboard.lines.tournament." + tournamentPhase);
+                if (template.isEmpty()) template = defaults.getStringList(path);
+                List<String> eventTemplate = template.stream()
+                        .map(line -> line.replace("{tournament_", "{event_")
+                                .replace("ᴛᴏᴜʀɴᴀᴍᴇɴᴛ", "ᴇᴠᴇɴᴛ")
+                                .replace("TOURNAMENT", "EVENT").replace("Tournament", "Event"))
+                        .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+                if ("running".equals(phase) && !eventTemplate.isEmpty()) {
+                    eventTemplate.set(eventTemplate.size() - 1, "&fRound #{event_round}{dot-animation}");
+                }
+                config.set(path, eventTemplate);
+                changed = true;
+            }
+            if (changed) this.saveConfig(configFile, config);
+        } catch (java.io.IOException exception) {
+            Logger.logException("Could not load event scoreboard templates.", exception);
+        }
+    }
+
+    private void migrateRatingSettings(File configFile, FileConfiguration config) {
+        try (InputStream resource = this.plugin.getResource("rating.yml")) {
+            if (resource == null) return;
+            YamlConfiguration defaults = YamlConfiguration.loadConfiguration(
+                    new InputStreamReader(resource, StandardCharsets.UTF_8));
+            boolean changed = false;
+            for (String path : defaults.getKeys(true)) {
+                if (defaults.isConfigurationSection(path) || config.contains(path)) continue;
+                config.set(path, defaults.get(path));
+                changed = true;
+            }
+            String suffixPath = "match-rating.display.result-suffix";
+            if (" &f（{rating} Rating）".equals(config.getString(suffixPath))) {
+                config.set(suffixPath, defaults.getString(suffixPath));
+                changed = true;
+            }
+            if (changed) this.saveConfig(configFile, config);
+        } catch (java.io.IOException exception) {
+            Logger.logException("Could not load missing rating settings.", exception);
+        }
     }
 
     private void migrateSnapshotRatingLore(File configFile, FileConfiguration config) {
         String path = "menus.snapshot-menu.buttons.hits.lore";
         List<String> lore = config.getStringList(path);
-        if (lore.isEmpty() || lore.stream().anyMatch(line -> line.contains("{rating}"))) return;
+        if (lore.isEmpty()) return;
 
-        int highestCpsIndex = IntStream.range(0, lore.size())
+        int insertionIndex = IntStream.range(0, lore.size())
                 .filter(index -> lore.get(index).contains("{highest_combat_cps}"))
-                .findFirst().orElse(lore.size() - 1);
-        lore.add(highestCpsIndex + 1, " &fRating: &6{rating} ※");
-        config.set(path, lore);
+                .findFirst().orElse(lore.size());
+        boolean changed = false;
+        if (lore.stream().noneMatch(line -> line.contains("{aim_accuracy}"))) {
+            lore.add(insertionIndex++, " &fAim Accuracy: &6{aim_accuracy}%");
+            changed = true;
+        }
+        if (lore.stream().noneMatch(line -> line.contains("{jump_resets}"))) {
+            lore.add(insertionIndex++, " &fJump Resets: &6{jump_resets}");
+            changed = true;
+        }
+        if (lore.stream().noneMatch(line -> line.contains("{rating}"))) {
+            lore.add(insertionIndex, " &fRating: &6{rating} ※");
+            changed = true;
+        }
+        if (changed) {
+            config.set(path, lore);
+            this.saveConfig(configFile, config);
+        }
+    }
+
+    private void migrateMatchResultMessages(File configFile, FileConfiguration config) {
+        String resultPath = "match.ended.match-result.regular.format";
+        List<String> previousResults = config.getStringList(resultPath);
+        List<String> results = previousResults.stream().flatMap(line -> {
+            String updated = line;
+            if (!line.contains("{winner-rating")) {
+                updated = updated.replace("{winner}", "{winner}{winner-rating-display}");
+            }
+            if (!line.contains("{loser-rating")) {
+                updated = updated.replace("{loser}", "{loser}{loser-rating-display}");
+            }
+            if (updated.equals("&aWinner: &f{winner}{winner-rating-display} &7| &cLoser: &f{loser}{loser-rating-display}")) {
+                return Stream.of(
+                        "&aWinner: &f{winner}{winner-rating-display}",
+                        "&cLoser: &f{loser}{loser-rating-display}");
+            }
+            return Stream.of(updated);
+        }).toList();
+
+        String eloPath = "match.ended.elo-changes.format";
+        List<String> previousElo = config.getStringList(eloPath);
+        List<String> elo = previousElo.stream().map(line -> line
+                .replace("+{math-winner-elo}", "{winner-elo-change}")
+                .replace("-{math-winner-elo}", "{winner-elo-change}")
+                .replace("+{math-loser-elo}", "{loser-elo-change}")
+                .replace("-{math-loser-elo}", "{loser-elo-change}")).toList();
+        if (results.equals(previousResults) && elo.equals(previousElo)) return;
+
+        if (!results.equals(previousResults)) config.set(resultPath, results);
+        if (!elo.equals(previousElo)) config.set(eloPath, elo);
         this.saveConfig(configFile, config);
     }
 }

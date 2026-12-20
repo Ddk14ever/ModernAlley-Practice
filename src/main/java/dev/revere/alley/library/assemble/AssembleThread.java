@@ -164,9 +164,8 @@ public class AssembleThread extends BukkitRunnable {
                 newLines = prepareLines(newLines, legacy17);
                 if (this.assembleServiceImpl.getBoards().get(player.getUniqueId()) != board) continue;
 
-                // Keep legacy titles static to reduce compatibility traffic.
                 boolean titleChanged = !objective.getDisplayName().equals(title);
-                if (titleChanged && (!legacy113 || objective.getDisplayName().isEmpty())) {
+                if (titleChanged) {
                     objective.setDisplayName(title);
                 }
 

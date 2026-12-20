@@ -2,6 +2,7 @@ package dev.revere.alley.visual.scoreboard.internal.match;
 
 import dev.revere.alley.feature.match.Match;
 import dev.revere.alley.feature.match.MatchState;
+import dev.revere.alley.feature.match.internal.types.HideAndSeekMatch;
 import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
 import dev.revere.alley.feature.match.model.GameParticipant;
 import dev.revere.alley.core.profile.Profile;
@@ -57,6 +58,13 @@ public class MatchScoreboardImpl implements Scoreboard, Listener {
             return Collections.emptyList();
         }
 
+        MatchScoreboard scoreboardImpl = registry.getScoreboard(match);
+        if (match instanceof HideAndSeekMatch hideAndSeek
+                && (hideAndSeek.isIntermissionPhase() || hideAndSeek.isSelectingRoles())) {
+            return scoreboardImpl == null ? Collections.emptyList()
+                    : scoreboardImpl.getLines(profile, player, you, opponent);
+        }
+
         if (match.getState() == MatchState.STARTING) {
             return matchScoreboardStarting.getLines(profile, player, you, opponent);
         }
@@ -64,7 +72,6 @@ public class MatchScoreboardImpl implements Scoreboard, Listener {
             return matchScoreboardEnding.getLines(profile, player, you, opponent);
         }
 
-        MatchScoreboard scoreboardImpl = registry.getScoreboard(match);
         if (scoreboardImpl == null) {
             return Collections.emptyList();
         }

@@ -49,6 +49,9 @@ public class Snapshot {
 
     private int wTapAttempts;
     private int wTapSuccesses;
+    private int jumpResets;
+    private int aimAttempts;
+    private int aimSuccesses;
     private double regen;
     private Double rating;
 
@@ -92,6 +95,9 @@ public class Snapshot {
 
         this.wTapAttempts = 0;
         this.wTapSuccesses = 0;
+        this.jumpResets = 0;
+        this.aimAttempts = 0;
+        this.aimSuccesses = 0;
         this.regen = 0;
 
         this.createdAt = System.currentTimeMillis();
@@ -139,5 +145,11 @@ public class Snapshot {
     public int getWTapPercentage() {
         if (this.wTapAttempts <= 0) return 0;
         return Math.round(100.0F * this.wTapSuccesses / this.wTapAttempts);
+    }
+
+    /** Aim accuracy as a percentage of accepted aim samples. */
+    public int getAimAccuracy() {
+        if (this.aimAttempts <= 0) return 0;
+        return Math.round(100.0F * this.aimSuccesses / this.aimAttempts);
     }
 }

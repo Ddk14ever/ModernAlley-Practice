@@ -135,9 +135,15 @@ public final class MinemenClubCombatListener implements Listener {
     }
 
     public void clearBlocking(Player player) {
-        if (player.hasActiveItem()) player.clearActiveItem();
         LegacyCombatService legacy = legacyCombat();
-        if (legacy != null) legacy.setBlocking(player.getUniqueId(), false);
+        UUID playerId = player.getUniqueId();
+        boolean swordBlocking = legacy != null && legacy.hasSwordBlockKB(playerId)
+                && legacy.isBlocking(playerId)
+                && player.getInventory().getItemInMainHand().getType().name().endsWith("_SWORD")
+                && player.hasActiveItem()
+                && player.getActiveItem().getType().name().endsWith("_SWORD");
+        if (swordBlocking) player.clearActiveItem();
+        if (legacy != null) legacy.setBlocking(playerId, false);
     }
 
     private LegacyCombatService legacyCombat() {

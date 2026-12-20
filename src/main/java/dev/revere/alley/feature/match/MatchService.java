@@ -126,7 +126,8 @@ public interface MatchService extends Service {
                              List<GameParticipant<MatchGamePlayer>> participants);
 
     SkyWarsMatch createAndStartSkyWarsMatch(Kit kit, Arena arena,
-                                            List<GameParticipant<MatchGamePlayer>> participants, Kit resourceKit);
+                                            List<GameParticipant<MatchGamePlayer>> participants,
+                                            Kit resourceKit, Kit premiumResourceKit);
 
     /**
      * Creates, starts, and registers a new tournament match.

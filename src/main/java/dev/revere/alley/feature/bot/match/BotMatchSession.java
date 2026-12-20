@@ -12,6 +12,7 @@ import dev.revere.alley.feature.arena.ArenaService;
 import dev.revere.alley.feature.arena.internal.types.StandAloneArena;
 import dev.revere.alley.feature.bot.BotAiMode;
 import dev.revere.alley.feature.bot.BotDifficultyProfile;
+import dev.revere.alley.feature.bot.BotSkinProperty;
 import dev.revere.alley.feature.bot.entity.NativeBotPlayer;
 import dev.revere.alley.feature.bot.internal.BotServiceImpl;
 import dev.revere.alley.feature.combat.CombatService;
@@ -39,6 +40,8 @@ import dev.revere.alley.feature.match.internal.MatchServiceImpl;
 import dev.revere.alley.feature.match.internal.types.DefaultMatch;
 import dev.revere.alley.feature.match.model.GameParticipant;
 import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
+import dev.revere.alley.feature.match.rating.MatchRatingEndReason;
+import dev.revere.alley.feature.match.snapshot.Snapshot;
 import dev.revere.alley.feature.match.snapshot.SnapshotService;
 import dev.revere.alley.feature.match.utility.MatchResultFlight;
 import dev.revere.alley.feature.queue.Queue;
@@ -68,7 +71,6 @@ import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.potion.PotionEffect;
-import org.bukkit.profile.PlayerProfile;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.BoundingBox;
 import org.bukkit.util.RayTraceResult;
@@ -144,7 +146,7 @@ public final class BotMatchSession {
     private final double legacyInputRecoveryStep;
     private final double legacyStrafeRecoveryStep;
     private final boolean debug;
-    private final PlayerProfile botSkinProfile;
+    private final BotSkinProperty botSkinProfile;
     private final Map<Location, BlockState> changedBlocks = new LinkedHashMap<>();
     private final List<Projectile> spawnedProjectiles = new java.util.ArrayList<>();
 
@@ -208,9 +210,6 @@ public final class BotMatchSession {
     private double aimOffsetX;
     private double aimOffsetY;
     private double aimOffsetZ;
-    private double aimHeightFraction = 0.86D;
-    private double aimHeightTargetFraction = 0.86D;
-    private int nextAimHeightChangeTick;
     private int wTapReleaseUntilTick;
     private int lastWTapTick = Integer.MIN_VALUE;
     private int lastBotDamagedTick = Integer.MIN_VALUE;
@@ -246,7 +245,7 @@ public final class BotMatchSession {
 
     public BotMatchSession(BotServiceImpl service, Player player, Kit kit, Arena arena,
                            BotDifficultyProfile difficulty, FileConfiguration config,
-                           PlayerProfile botSkinProfile) {
+                           BotSkinProperty botSkinProfile) {
         this.service = service;
         this.player = player;
         this.kit = kit;
@@ -389,6 +388,8 @@ public final class BotMatchSession {
                     + createdMatch.getClass().getSimpleName());
         }
         this.matchContext = defaultMatch;
+        this.matchContext.setBotPlayerId(this.bot.getUniqueId());
+        this.matchContext.setBotDifficultyId(this.difficulty.getId());
         this.matchContext.setAffectStatistics(false);
         this.matchContext.setTeamMatch(false);
         matchService.addMatch(this.matchContext);
@@ -476,8 +477,11 @@ public final class BotMatchSession {
     }
 
     private void tick() {
-        if (ended || !player.isOnline() || bot == null || nativeBot == null || !nativeBot.isSpawned()) {
-            if (!ended) finish(false);
+        if (ended) return;
+        if (!player.isOnline() || bot == null || nativeBot == null || !nativeBot.isSpawned()) {
+            this.matchContext.setRatingEndReason(player.isOnline()
+                    ? MatchRatingEndReason.CANCELLED : MatchRatingEndReason.FORFEIT);
+            finish(false);
             return;
         }
 
@@ -506,6 +510,7 @@ public final class BotMatchSession {
     private void tickRunningBehavior() {
         runningTicks++;
         if (runningTicks >= timeLimitTicks) {
+            this.matchContext.setRatingEndReason(MatchRatingEndReason.TIMEOUT);
             finish(false);
             return;
         }
@@ -1509,18 +1514,7 @@ public final class BotMatchSession {
         Location eye = snapshot.eye().clone();
         BoundingBox box = snapshot.box();
         double eyeY = clamp(eye.getY(), box.getMinY(), box.getMaxY());
-        double chestY = Math.min(eyeY, box.getMinY() + box.getHeight() * 0.72D);
-
-        if (this.ticks >= this.nextAimHeightChangeTick) {
-            this.aimHeightTargetFraction =
-                    ThreadLocalRandom.current().nextDouble(0.72D, 1.0D);
-            this.nextAimHeightChangeTick = this.ticks
-                    + ThreadLocalRandom.current().nextInt(4, 11);
-        }
-        this.aimHeightFraction = approach(
-                this.aimHeightFraction, this.aimHeightTargetFraction, 0.12D);
-        double aimY = clamp(
-                box.getMinY() + box.getHeight() * this.aimHeightFraction, chestY, eyeY);
+        double aimY = Math.min(eyeY, box.getMinY() + box.getHeight() * 0.68D);
 
         double error = difficulty.getAimError();
         double smoothing = difficulty.getAimSmoothing();
@@ -1533,7 +1527,7 @@ public final class BotMatchSession {
         this.aimOffsetY = this.aimOffsetY * smoothing + random(error * 0.2D) * fresh;
 
         eye.add(this.aimOffsetX, 0.0D, this.aimOffsetZ);
-        eye.setY(clamp(aimY + this.aimOffsetY, chestY, eyeY));
+        eye.setY(clamp(aimY + this.aimOffsetY, box.getMinY() + box.getHeight() * 0.62D, eyeY));
         return eye;
     }
 
@@ -2495,6 +2489,9 @@ public final class BotMatchSession {
         returnTask = Bukkit.getScheduler().runTaskLater(
                 AlleyPlugin.getInstance(), this::returnToLobby,
                 Math.max(returnDelayTicks, BOT_REMOVE_DELAY_TICKS));
+        if (this.matchContext != null && this.matchContext.getRunnable() != null) {
+            this.matchContext.getRunnable().cancel();
+        }
         this.pendingAttackTick = -1;
         this.pendingBlockHitStartTick = -1;
         finishBotBlockHit();
@@ -2536,6 +2533,11 @@ public final class BotMatchSession {
         MatchGamePlayer winner = playerWon ? human : computer;
         MatchGamePlayer loser = playerWon ? computer : human;
         loser.setDead(true);
+        loser.getData().incrementDeaths();
+        if (this.matchContext.supportsMatchRating()) {
+            // Capture the loser before result presentation can change health or inventory.
+            loser.setRatingSnapshot(new Snapshot(playerWon ? this.bot : this.player, false));
+        }
         if (playerWon) {
             this.matchContext.announceDeath(this.bot, this.player, EntityDamageEvent.DamageCause.CUSTOM);
         } else {
@@ -2546,7 +2548,7 @@ public final class BotMatchSession {
                 playerWon ? this.bot : this.player,
                 playerWon ? this.player : this.bot);
         this.matchContext.setState(MatchState.ENDING_ROUND);
-        this.matchContext.handleRoundEnd();
+        this.matchContext.handleFinalRoundEnd();
 
         int snapshotCount = this.matchContext.getSnapshots().size();
         // Only use the fallback if the native player was not visible during setup.
@@ -2558,7 +2560,6 @@ public final class BotMatchSession {
             snapshots.addSnapshot(this.matchContext.getSnapshots().get(index));
         }
         this.matchContext.setState(MatchState.ENDING_MATCH);
-        if (this.matchContext.getRunnable() != null) this.matchContext.getRunnable().cancel();
     }
 
     private void returnToLobby() {
@@ -2566,14 +2567,17 @@ public final class BotMatchSession {
         try {
             runCleanup("combat state", this::clearCombatSystems);
             runCleanup("changed blocks", this::restoreBlocks);
-            runCleanup("bot player", this::cleanupBot);
             if (this.matchContext != null) {
-                runCleanup("match context", this.matchContext::endMatch);
+                if (!runCleanup("match context", this.matchContext::endMatch)) {
+                    runCleanup("player lobby state", this::restorePlayerToLobby);
+                    runCleanup("discard match context", this::discardMatchContext);
+                }
             } else {
                 runCleanup("player lobby state", this::restorePlayerToLobby);
                 runCleanup("temporary arena", this::deleteTemporaryArena);
             }
         } finally {
+            runCleanup("bot player", this::cleanupBot);
             service.complete(this);
         }
     }
@@ -2584,6 +2588,7 @@ public final class BotMatchSession {
         try {
             if (!this.ended) {
                 if (this.matchContext != null) {
+                    this.matchContext.setRatingEndReason(MatchRatingEndReason.FORFEIT);
                     Profile profile = AlleyPlugin.getInstance().getService(ProfileService.class)
                             .getProfile(player.getUniqueId());
                     this.matchContext.sendMessage((profile == null ? player.getName() : profile.getFancyName())
@@ -2630,12 +2635,14 @@ public final class BotMatchSession {
         }
     }
 
-    private void runCleanup(String step, Runnable cleanup) {
+    private boolean runCleanup(String step, Runnable cleanup) {
         try {
             cleanup.run();
+            return true;
         } catch (RuntimeException exception) {
             AlleyPlugin.getInstance().getLogger().log(java.util.logging.Level.WARNING,
                     "Could not clean up bot match " + step + " for " + player.getName(), exception);
+            return false;
         }
     }
 
@@ -2669,6 +2676,8 @@ public final class BotMatchSession {
 
     private void restorePlayerToLobby() {
         if (!player.isOnline()) return;
+
+        Match.clearBuildInteractionRange(player);
 
         Profile profile = AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(player.getUniqueId());
         if (profile == null || profile.getMatch() != this.matchContext) return;

@@ -26,7 +26,7 @@ public class LoreHelper {
      *         一个格式化字符串，指示功能是否已切换。
      */
     public String displayToggled(boolean value) {
-        String returnValue = value ? "&a&l✔ &6Toggled" : "&c&l✘ &cNot Toggled";
+        String returnValue = value ? "&6Enabled" : "&cDisabled";
         return ChatColor.translateAlternateColorCodes('&', "&f&l│ " + returnValue);
     }
     /**

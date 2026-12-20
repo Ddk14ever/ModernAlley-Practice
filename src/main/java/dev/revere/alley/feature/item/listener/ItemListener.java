@@ -1,17 +1,16 @@
 package dev.revere.alley.feature.item.listener;
 
 import dev.revere.alley.AlleyPlugin;
-import dev.revere.alley.common.text.CC;
 import dev.revere.alley.core.locale.LocaleService;
 import dev.revere.alley.core.locale.internal.impl.message.GlobalMessagesLocaleImpl;
 import dev.revere.alley.core.profile.Profile;
 import dev.revere.alley.core.profile.ProfileService;
+import dev.revere.alley.core.profile.enums.ProfileState;
 import dev.revere.alley.feature.cooldown.Cooldown;
 import dev.revere.alley.feature.cooldown.CooldownService;
 import dev.revere.alley.feature.cooldown.CooldownType;
 import dev.revere.alley.feature.item.ItemService;
 import dev.revere.alley.feature.item.CustomItemType;
-import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -20,6 +19,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.EquipmentSlot;
 
 import java.util.Optional;
 
@@ -37,7 +37,9 @@ public class ItemListener implements Listener {
     private void onInteract(PlayerInteractEvent event) {
         Player player = event.getPlayer();
         Profile profile = AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(player.getUniqueId());
-        if (profile.getMatch() == null && profile.getFfaMatch() == null) {
+        if (profile == null || (profile.getState() != ProfileState.PLAYING
+                && profile.getState() != ProfileState.FFA)
+                || (profile.getMatch() == null && profile.getFfaMatch() == null)) {
             return;
         }
 
@@ -60,16 +62,11 @@ public class ItemListener implements Listener {
             event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
 
             if (this.isOnHeadCooldown(player)) return;
-
-            // Remove from player's hand directly
-            ItemStack hand = player.getInventory().getItemInMainHand();
-            if (hand.getAmount() > 1) {
-                hand.setAmount(hand.getAmount() - 1);
-                player.getInventory().setItemInMainHand(hand);
-            } else {
-                player.getInventory().setItemInMainHand(null);
-            }
             itemService.performHeadConsume(player, item);
+            // The consume service decrements exactly once. Write back to the hand
+            // which generated the event, including the off-hand on modern kits.
+            EquipmentSlot hand = event.getHand();
+            if (hand != null) player.getInventory().setItem(hand, item);
             return;
         }
 
@@ -96,7 +93,10 @@ public class ItemListener implements Listener {
         CooldownType cooldownType = CooldownType.GOLDEN_HEAD_CONSUME;
         Optional<Cooldown> optionalCooldown = Optional.ofNullable(cooldownService.getCooldown(player.getUniqueId(), cooldownType));
         if (optionalCooldown.isPresent() && optionalCooldown.get().isActive()) {
-            player.sendMessage(CC.translate("&cYou must wait before eating another Golden Head."));
+            String remaining = String.format(java.util.Locale.US, "%.1fs",
+                    optionalCooldown.get().remainingTimeMillis() / 1000.0D);
+            player.sendMessage(localeService.getString(GlobalMessagesLocaleImpl.COOLDOWN_GOLDEN_HEAD_MUST_WAIT)
+                    .replace("{time}", remaining));
             return true;
         }
 

@@ -64,7 +64,7 @@ public class LegacyCombatListener implements Listener {
         this.projectileCollisionTracker = new LegacyProjectileCollisionTracker(svc);
         this.projectileVelocity = new LegacyProjectileVelocity();
         this.projectileLaunch = new LegacyProjectileLaunch();
-        this.foodUseController = new LegacyFoodUseController();
+        this.foodUseController = new LegacyFoodUseController(svc);
     }
 
     // ================================================================

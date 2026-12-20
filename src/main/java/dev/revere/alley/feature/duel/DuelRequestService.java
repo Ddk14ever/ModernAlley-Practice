@@ -52,6 +52,8 @@ public interface DuelRequestService extends Service {
      */
     void acceptPendingRequest(DuelRequest duelRequest);
 
+    void denyPendingRequest(DuelRequest duelRequest);
+
     /**
      * Finds a pending duel request between two players.
      * The order of sender/target does not matter.
@@ -66,4 +68,7 @@ public interface DuelRequestService extends Service {
      *         如果存在待处理的请求则返回DuelRequest对象，否则返回null。
      */
     DuelRequest getDuelRequest(Player playerOne, Player playerTwo);
+
+    /** Finds only sender-to-target requests, allowing a reciprocal request to coexist. */
+    @Nullable DuelRequest getOutgoingDuelRequest(Player sender, Player target);
 }

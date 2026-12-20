@@ -1,15 +1,12 @@
 package dev.revere.alley.feature.match.combat.legacy;
 
-import dev.revere.alley.AlleyPlugin;
+import dev.revere.alley.common.ProjectileLaunchPosition;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.util.Vector;
 
-import java.lang.reflect.Method;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.Random;
 
 /**
@@ -33,10 +30,6 @@ final class LegacyProjectileLaunch {
     private static final double SPREAD = 0.007499999832361937D;
     private static final double LAUNCH_SPEED = 1.5F;
 
-    private final Map<Class<?>, Method> getHandleMethods = new HashMap<>();
-    private final Map<Class<?>, Method> snapToMethods = new HashMap<>();
-    private boolean positionWarningLogged;
-
     /**
      * Applies the 1.8 origin and initial velocity exactly once, at launch.
      * Must not be repeated by a second listener: the Gaussian spread would be
@@ -54,12 +47,7 @@ final class LegacyProjectileLaunch {
         origin.setPitch((float) Math.toDegrees(Math.atan2(velocity.getY(),
                 Math.hypot(velocity.getX(), velocity.getZ()))));
 
-        if (!setPosition(projectile, origin)) {
-            AlleyPlugin plugin = AlleyPlugin.getInstance();
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
-                if (projectile.isValid()) projectile.teleport(origin);
-            });
-        }
+        ProjectileLaunchPosition.move(projectile, origin);
         projectile.setVelocity(velocity);
     }
 
@@ -103,33 +91,4 @@ final class LegacyProjectileLaunch {
         return (float) Math.sin(index * Math.PI * 2.0D / 65536.0D);
     }
 
-    private boolean setPosition(Projectile projectile, Location origin) {
-        try {
-            Method getHandle = this.getHandleMethods.get(projectile.getClass());
-            if (getHandle == null || !getHandle.getDeclaringClass().isInstance(projectile)) {
-                getHandle = projectile.getClass().getMethod("getHandle");
-                this.getHandleMethods.put(projectile.getClass(), getHandle);
-            }
-            Object handle = getHandle.invoke(projectile);
-
-            Method snapTo = this.snapToMethods.get(handle.getClass());
-            if (snapTo == null || !snapTo.getDeclaringClass().isInstance(handle)) {
-                snapTo = handle.getClass().getMethod("snapTo", double.class, double.class, double.class,
-                        float.class, float.class);
-                this.snapToMethods.put(handle.getClass(), snapTo);
-            }
-            // Unlike setPos, snapTo also resets the modern constructor's old
-            // position/rotation, avoiding interpolation from its 0.3-block origin.
-            snapTo.invoke(handle, origin.getX(), origin.getY(), origin.getZ(), origin.getYaw(), origin.getPitch());
-            return true;
-        } catch (ReflectiveOperationException | RuntimeException exception) {
-            if (!this.positionWarningLogged) {
-                this.positionWarningLogged = true;
-                AlleyPlugin.getInstance().getLogger().warning(
-                        "Unable to set the legacy projectile origin through NMS; using Bukkit teleport fallback: "
-                                + exception.getClass().getSimpleName());
-            }
-            return false;
-        }
-    }
 }

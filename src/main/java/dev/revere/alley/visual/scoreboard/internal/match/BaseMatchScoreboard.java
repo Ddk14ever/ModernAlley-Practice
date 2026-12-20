@@ -83,28 +83,31 @@ public abstract class BaseMatchScoreboard implements MatchScoreboard {
 
         ProfileService profileService = AlleyPlugin.getInstance().getService(ProfileService.class);
 
-        UUID opponentId = opponent.getLeader().getUuid();
-        Player opponentPlayer = opponent.getLeader().getTeamPlayer();
-        Profile opponentProfile = profileService.getProfile(opponentId);
+        MatchGamePlayer opponentLeader = opponent == null || opponent.getAllPlayers().isEmpty()
+                ? null : opponent.getLeader();
+        UUID opponentId = opponentLeader == null ? null : opponentLeader.getUuid();
+        Player opponentPlayer = opponentLeader == null ? null : opponentLeader.getTeamPlayer();
+        Profile opponentProfile = opponentId == null ? null : profileService.getProfile(opponentId);
         String coloredOpponentName = opponentProfile == null
-                ? "&f" + opponent.getLeader().getUsername()
+                ? (opponentLeader == null ? "&7None" : "&f" + opponentLeader.getUsername())
                 : getColoredName(opponentProfile);
-        String opponentName = match.isTeamMatch() ? coloredOpponentName + "' Team" : coloredOpponentName;
+        String opponentName = opponentLeader == null ? "&7None"
+                : match.isTeamMatch() ? coloredOpponentName + "' Team" : coloredOpponentName;
 
         return CC.translate(line)
                 .replace("{opponent}", opponentName)
                 .replace("{player-ping}", String.valueOf(getPing(player)))
-                .replace("{opponent-ping}", String.valueOf(getPing(opponentPlayer)))
+                .replace("{opponent-ping}", String.valueOf(opponentPlayer == null ? 0 : getPing(opponentPlayer)))
                 .replace("{duration}", match.getDuration())
                 .replace("{arena}", match.getArena().getDisplayName() == null ? "&c&lNULL" : match.getArena().getDisplayName())
                 .replace("{kit}", match.getKit().getDisplayName())
-                .replace("{your-players}", String.valueOf(you.getPlayerSize()))
-                .replace("{opponent-players}", String.valueOf(opponent.getPlayerSize()))
-                .replace("{your-alive}", String.valueOf(you.getAlivePlayerSize()))
-                .replace("{opponent-alive}", String.valueOf(opponent.getAlivePlayerSize()))
+                .replace("{your-players}", String.valueOf(you == null || you.getLeader() == null ? 0 : you.getPlayerSize()))
+                .replace("{opponent-players}", String.valueOf(opponentLeader == null ? 0 : opponent.getPlayerSize()))
+                .replace("{your-alive}", String.valueOf(you == null || you.getLeader() == null ? 0 : you.getAlivePlayerSize()))
+                .replace("{opponent-alive}", String.valueOf(opponentLeader == null ? 0 : opponent.getAlivePlayerSize()))
                 .replace("{your-cps}", String.valueOf(cpsManager.getCPS(player)))
-                .replace("{opponent-cps}", String.valueOf(cpsManager.getCPS(opponentId)))
+                .replace("{opponent-cps}", String.valueOf(opponentId == null ? 0 : cpsManager.getCPS(opponentId)))
                 .replace("{your-max-cps}", String.valueOf(cpsManager.getMaxCPS(player)))
-                .replace("{opponent-max-cps}", String.valueOf(cpsManager.getMaxCPS(opponentId)));
+                .replace("{opponent-max-cps}", String.valueOf(opponentId == null ? 0 : cpsManager.getMaxCPS(opponentId)));
     }
 }

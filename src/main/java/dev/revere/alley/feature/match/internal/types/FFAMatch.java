@@ -15,6 +15,8 @@ import dev.revere.alley.feature.match.model.GameParticipant;
 import dev.revere.alley.feature.match.model.TeamGameParticipant;
 import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
 import dev.revere.alley.feature.match.snapshot.Snapshot;
+import dev.revere.alley.feature.match.rating.MatchRatingEndReason;
+import dev.revere.alley.feature.match.rating.MatchRatingService;
 import dev.revere.alley.feature.match.utility.MatchUtility;
 import dev.revere.alley.feature.match.utility.MatchResultFlight;
 import dev.revere.alley.feature.queue.Queue;
@@ -34,6 +36,7 @@ import org.bukkit.event.entity.PlayerDeathEvent;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
@@ -47,6 +50,7 @@ import java.util.stream.Collectors;
 public class FFAMatch extends Match {
     private final List<GameParticipant<MatchGamePlayer>> participants;
     private GameParticipant<MatchGamePlayer> winningParticipant;
+    private boolean matchRatingCalculated;
 
     /**
      * Constructor for the MatchFFAImpl class.
@@ -92,10 +96,12 @@ public class FFAMatch extends Match {
 
     @Override
     public void handleRespawn(Player player) {
+        if (!this.canRespawn(player)) return;
         // Match deaths are synthetic, so the victim is normally alive here and this is
         // a no-op. The guard only rescues a genuine death from an unhandled path.
         if (player.isDead()) player.spigot().respawn();
         PlayerUtil.reset(player, false, true);
+        this.completeRespawn(player);
     }
 
     @Override
@@ -118,7 +124,10 @@ public class FFAMatch extends Match {
 
     @Override
     public void handleDisconnect(Player player) {
-        MatchGamePlayer gamePlayer = this.getGamePlayer(player);
+        if (this.deferToPrimaryThread(() -> this.handleDisconnect(player))) return;
+        Profile profile = this.plugin.getService(ProfileService.class).getProfile(player.getUniqueId());
+        if (profile == null || profile.getMatch() != this) return;
+        MatchGamePlayer gamePlayer = this.getFromAllGamePlayers(player);
         if (gamePlayer != null) {
             gamePlayer.setDead(true);
             gamePlayer.setEliminated(true);
@@ -128,6 +137,7 @@ public class FFAMatch extends Match {
                 this.checkForConclusion(player, null);
             }
         }
+        if (player.isOnline()) this.finalizePlayer(player);
     }
 
     @Override
@@ -164,6 +174,7 @@ public class FFAMatch extends Match {
 
         setWinningParticipant();
         this.preparePartyDeathSpectators();
+        calculateMatchRating();
         applyResultFlightPreferences();
         broadcastFFAMatchOutcome();
 
@@ -205,6 +216,16 @@ public class FFAMatch extends Match {
                 }
             });
         });
+    }
+
+    private void calculateMatchRating() {
+        if (this.matchRatingCalculated) return;
+        this.matchRatingCalculated = true;
+        if (!this.supportsMatchRating()) return;
+        if (this.getRatingEndReason() == MatchRatingEndReason.OTHER) {
+            this.setRatingEndReason(MatchRatingEndReason.ELIMINATION);
+        }
+        this.setMatchRatingResult(AlleyPlugin.getInstance().getService(MatchRatingService.class).calculate(this));
     }
 
     @Override
@@ -313,6 +334,7 @@ public class FFAMatch extends Match {
         footer.forEach(this::sendMessage);
     }
 
+
     private TextComponent createPlayerLineComponent(MatchGamePlayer gamePlayer, String format, String commandTemplate, String hoverTemplate) {
         String playerName = gamePlayer.getUsername();
         String command = commandTemplate.replace("{player}", playerName);
@@ -321,7 +343,7 @@ public class FFAMatch extends Match {
         String[] parts = format.split("\\{player}");
         TextComponent lineComponent = new TextComponent(CC.translate(parts[0]));
 
-        TextComponent nameComponent = new TextComponent(playerName);
+        TextComponent nameComponent = new TextComponent(playerName + getRatingSuffix(gamePlayer));
         nameComponent.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command));
         nameComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder(CC.translate(hover)).create()));
 
@@ -339,11 +361,23 @@ public class FFAMatch extends Match {
         String command = commandTemplate.replace("{player}", playerName);
         String hover = hoverTemplate.replace("{player}", playerName);
 
-        TextComponent nameComponent = new TextComponent(playerName);
+        TextComponent nameComponent = new TextComponent(playerName + getRatingSuffix(gamePlayer));
         nameComponent.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command));
         nameComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder(CC.translate(hover)).create()));
 
         return nameComponent;
+    }
+
+    private String getRatingSuffix(MatchGamePlayer player) {
+        if (this.getMatchRatingResult() == null) return "";
+        FileConfiguration config = AlleyPlugin.getInstance().getService(ConfigService.class).getRatingConfig();
+        if (!config.getBoolean("match-rating.display.enabled", true)) return "";
+        double rating = this.getMatchRatingResult().getRating(player.getUuid());
+        String color = rating > 1.05D ? "&a" : rating < 0.95D ? "&c" : "&f";
+        String suffix = config.getString("match-rating.display.result-suffix",
+                " &f&l( {rating-color}&l{rating} Rating &f&l)");
+        return CC.translate(suffix.replace("{rating-color}", color)
+                .replace("{rating}", String.format(Locale.US, "%.2f", rating)));
     }
 
     private void setWinningParticipant() {

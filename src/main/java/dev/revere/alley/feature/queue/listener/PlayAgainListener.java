@@ -166,7 +166,8 @@ public class PlayAgainListener implements Listener {
         if (player == null || kit == null) return false;
 
         Queue queue = AlleyPlugin.getInstance().getService(QueueService.class).getQueues().stream()
-                .filter(candidate -> candidate.getKit().equals(kit) && !candidate.isRanked() && !candidate.isDuos())
+                .filter(candidate -> candidate.getKit().getName().equals(kit.getName())
+                        && !candidate.isRanked() && !candidate.isDuos())
                 .findFirst()
                 .orElse(null);
         if (queue == null) {

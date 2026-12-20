@@ -40,7 +40,8 @@ public class PlayerUtil {
      *                       重置后是否关闭玩家的背包。
      */
     public void reset(Player player, boolean closeInventory, boolean resetHealth) {
-        if (resetHealth) {
+        player.setInvulnerable(false);
+        if (resetHealth && !player.isDead()) {
             player.setMaxHealth(20.0D);
             player.setHealth(player.getMaxHealth());
         }

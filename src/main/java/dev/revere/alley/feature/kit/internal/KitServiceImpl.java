@@ -85,7 +85,7 @@ public class KitServiceImpl implements KitService {
             return;
         }
 
-        boolean numericSettingsChanged = false;
+        boolean configChanged = false;
         for (String name : kitsSection.getKeys(false)) {
             if (name == null || name.isEmpty() || name.trim().isEmpty()) continue;
             String key = "kits." + name;
@@ -125,6 +125,13 @@ public class KitServiceImpl implements KitService {
             kit.setHideAndSeekSeekerKit(config.getString(key + ".hide-and-seek.seeker-kit", ""));
             kit.setHideAndSeekHiderKit(config.getString(key + ".hide-and-seek.hider-kit", ""));
             kit.setSkyWarsResourceKit(config.getString(key + ".skywars.resource-kit", ""));
+            // Migrate the old shared loot source once; subsequent changes remain independent.
+            String premiumResourcePath = key + ".skywars.premium-resource-kit";
+            if (!config.contains(premiumResourcePath)) {
+                config.set(premiumResourcePath, kit.getSkyWarsResourceKit());
+                configChanged = true;
+            }
+            kit.setSkyWarsPremiumResourceKit(config.getString(premiumResourcePath, ""));
             kit.setLuckyBlockGreenKit(config.getString(key + ".lucky-block.green-kit", ""));
             kit.setLuckyBlockBlueKit(config.getString(key + ".lucky-block.blue-kit", ""));
             kit.setLuckyBlockYellowKit(config.getString(key + ".lucky-block.yellow-kit", ""));
@@ -135,15 +142,15 @@ public class KitServiceImpl implements KitService {
 
             this.loadPotionEffects(config, key, kit);
             this.addMissingKitSettings(kit, config, key);
-            numericSettingsChanged |= this.synchronizeOldHitDelay(kit, config, key);
-            numericSettingsChanged |= this.synchronizePearlCooldown(kit, config, key);
+            configChanged |= this.synchronizeOldHitDelay(kit, config, key);
+            configChanged |= this.synchronizePearlCooldown(kit, config, key);
             this.kits.add(kit);
             } catch (Exception e) {
                 Logger.error("Failed to load kit '" + name + "': " + e.getMessage() + " — skipping.");
             }
         }
 
-        if (numericSettingsChanged) {
+        if (configChanged) {
             this.configService.saveConfig(this.configService.getConfigFile("storage/kits.yml"), config);
         }
     }
@@ -534,6 +541,7 @@ public class KitServiceImpl implements KitService {
         config.set(key + ".hide-and-seek.seeker-kit", kit.getHideAndSeekSeekerKit());
         config.set(key + ".hide-and-seek.hider-kit", kit.getHideAndSeekHiderKit());
         config.set(key + ".skywars.resource-kit", kit.getSkyWarsResourceKit());
+        config.set(key + ".skywars.premium-resource-kit", kit.getSkyWarsPremiumResourceKit());
         config.set(key + ".lucky-block.green-kit", kit.getLuckyBlockGreenKit());
         config.set(key + ".lucky-block.blue-kit", kit.getLuckyBlockBlueKit());
         config.set(key + ".lucky-block.yellow-kit", kit.getLuckyBlockYellowKit());

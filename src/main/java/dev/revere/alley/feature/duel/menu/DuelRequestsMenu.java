@@ -49,7 +49,7 @@ public class DuelRequestsMenu extends PaginatedMenu {
 
         AlleyPlugin.getInstance().getService(DuelRequestService.class).getDuelRequests()
                 .stream()
-                .filter(duelRequest -> !duelRequest.getSender().equals(player))
+                .filter(duelRequest -> duelRequest.getTarget().equals(player) && !duelRequest.hasExpired())
                 .forEach(duelRequest -> buttons.put(buttons.size(), new DuelRequestsButton(duelRequest)));
 
 

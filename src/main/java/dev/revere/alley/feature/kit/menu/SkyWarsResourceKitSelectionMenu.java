@@ -3,6 +3,7 @@ package dev.revere.alley.feature.kit.menu;
 import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.common.item.ItemBuilder;
 import dev.revere.alley.common.text.CC;
+import dev.revere.alley.feature.event.skywars.SkyWarsChestType;
 import dev.revere.alley.feature.event.skywars.SkyWarsLoot;
 import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.feature.kit.KitService;
@@ -19,14 +20,16 @@ import java.util.Map;
 /** Selects the kit whose inventory will be used as randomized SkyWars chest loot. */
 public class SkyWarsResourceKitSelectionMenu extends PaginatedMenu {
     private final Kit skyWarsKit;
+    private final SkyWarsChestType chestType;
 
-    public SkyWarsResourceKitSelectionMenu(Kit skyWarsKit) {
+    public SkyWarsResourceKitSelectionMenu(Kit skyWarsKit, SkyWarsChestType chestType) {
         this.skyWarsKit = skyWarsKit;
+        this.chestType = chestType;
     }
 
     @Override
     public String getPrePaginatedTitle(Player player) {
-        return "&b&lSelect SkyWars Resource Kit";
+        return "&b" + this.chestType.getDisplayName() + " Loot";
     }
 
     @Override
@@ -59,7 +62,7 @@ public class SkyWarsResourceKitSelectionMenu extends PaginatedMenu {
     }
 
     private void setResourceKit(String name) {
-        this.skyWarsKit.setSkyWarsResourceKit(name);
+        this.chestType.setResourceKitName(this.skyWarsKit, name);
         AlleyPlugin.getInstance().getService(KitService.class).saveKit(this.skyWarsKit);
     }
 
@@ -73,7 +76,7 @@ public class SkyWarsResourceKitSelectionMenu extends PaginatedMenu {
         @Override
         public ItemStack getButtonItem(Player player) {
             int itemCount = SkyWarsLoot.getResourceItems(this.candidate).size();
-            boolean selected = this.candidate.getName().equalsIgnoreCase(skyWarsKit.getSkyWarsResourceKit());
+            boolean selected = this.candidate.getName().equalsIgnoreCase(chestType.getResourceKitName(skyWarsKit));
             boolean usable = itemCount >= SkyWarsLoot.MINIMUM_ITEMS_PER_CHEST;
             return new ItemBuilder(this.candidate.getIconItemOrDefault())
                     .name((selected ? "&a" : usable ? "&6" : "&c") + this.candidate.getDisplayName())
@@ -100,8 +103,8 @@ public class SkyWarsResourceKitSelectionMenu extends PaginatedMenu {
             }
 
             setResourceKit(this.candidate.getName());
-            player.sendMessage(CC.translate("&aSkyWars resource kit set to &6" + this.candidate.getName() + "&a."));
-            new KitEditMenu(skyWarsKit).openMenu(player);
+            player.sendMessage(CC.translate("&a" + chestType.getDisplayName() + " resource kit set to &6" + this.candidate.getName() + "&a."));
+            new SkyWarsChestTypeMenu(skyWarsKit).openMenu(player);
             this.playSuccess(player);
         }
     }
@@ -120,7 +123,7 @@ public class SkyWarsResourceKitSelectionMenu extends PaginatedMenu {
         public void clicked(Player player, ClickType clickType) {
             if (clickType != ClickType.LEFT) return;
             setResourceKit("");
-            new KitEditMenu(skyWarsKit).openMenu(player);
+            new SkyWarsChestTypeMenu(skyWarsKit).openMenu(player);
             this.playSuccess(player);
         }
     }
@@ -130,7 +133,7 @@ public class SkyWarsResourceKitSelectionMenu extends PaginatedMenu {
         public ItemStack getButtonItem(Player player) {
             return new ItemBuilder(Material.ARROW)
                     .name("&e&lBack")
-                    .lore(CC.MENU_BAR, "&7Return to the kit editor.", CC.MENU_BAR)
+                    .lore(CC.MENU_BAR, "&7Return to chest type selection.", CC.MENU_BAR)
                     .hideMeta()
                     .build();
         }
@@ -138,7 +141,7 @@ public class SkyWarsResourceKitSelectionMenu extends PaginatedMenu {
         @Override
         public void clicked(Player player, ClickType clickType) {
             if (clickType != ClickType.LEFT) return;
-            new KitEditMenu(skyWarsKit).openMenu(player);
+            new SkyWarsChestTypeMenu(skyWarsKit).openMenu(player);
             this.playNeutral(player);
         }
     }

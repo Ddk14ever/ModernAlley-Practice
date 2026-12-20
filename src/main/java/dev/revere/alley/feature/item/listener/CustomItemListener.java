@@ -8,6 +8,7 @@ import dev.revere.alley.core.profile.ProfileService;
 import dev.revere.alley.feature.item.CustomItemType;
 import dev.revere.alley.feature.item.ItemService;
 import dev.revere.alley.feature.match.Match;
+import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
 import com.comphenix.protocol.PacketType;
 import com.comphenix.protocol.ProtocolLibrary;
 import com.comphenix.protocol.ProtocolManager;
@@ -396,6 +397,23 @@ public final class CustomItemListener implements Listener {
     }
 
     private void applyWeaponDamage(LivingEntity victim, double damage, Player attacker) {
+        if (!Bukkit.isPrimaryThread()) {
+            Bukkit.getScheduler().runTask(AlleyPlugin.getInstance(), () -> applyWeaponDamage(victim, damage, attacker));
+            return;
+        }
+        if (!victim.isValid() || victim.isDead()) return;
+        Profile profile = victim instanceof Player player
+                ? AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(player.getUniqueId()) : null;
+        Match match = profile == null ? null : profile.getMatch();
+        MatchGamePlayer gamePlayer = match != null && victim instanceof Player player
+                ? match.getFromAllGamePlayers(player) : null;
+        int deathsBefore = gamePlayer == null ? 0 : gamePlayer.getData().getDeaths();
+        org.bukkit.World world = victim.getWorld();
+        java.util.function.BooleanSupplier sameLife = () -> victim.isValid() && !victim.isDead()
+                && victim.getWorld() == world
+                && (gamePlayer == null || profile.getMatch() == match && !gamePlayer.isDead()
+                && !gamePlayer.isEliminated() && !gamePlayer.isDisconnected()
+                && gamePlayer.getData().getDeaths() == deathsBefore);
         // Snowballs and the direct AWP ray are deliberately not knockback
         // weapons. Resetting noDamageTicks makes every AK round count even
         // during the normal hurt-resistance window, while preserving motion
@@ -404,18 +422,21 @@ public final class CustomItemListener implements Listener {
         victim.setMetadata("alley_weapon_no_kb",
                 new org.bukkit.metadata.FixedMetadataValue(AlleyPlugin.getInstance(), true));
         weaponNoKnockback.add(victim.getUniqueId());
-        Bukkit.getScheduler().runTaskLater(AlleyPlugin.getInstance(),
-                () -> {
-                    weaponNoKnockback.remove(victim.getUniqueId());
-                }, 2L);
-        victim.setNoDamageTicks(0);
-        victim.damage(damage, attacker);
+        try {
+            victim.setNoDamageTicks(0);
+            victim.damage(damage, attacker);
+        } finally {
+            victim.removeMetadata("alley_weapon_no_kb", AlleyPlugin.getInstance());
+            weaponNoKnockback.remove(victim.getUniqueId());
+        }
+        // A lethal hit may already have moved the victim into respawn/spectating.
+        // Restore motion only within the same life which received this bullet.
+        if (!sameLife.getAsBoolean()) return;
         victim.setNoDamageTicks(0);
         victim.setVelocity(velocity);
         Bukkit.getScheduler().runTask(AlleyPlugin.getInstance(), () -> {
-            if (victim.isValid() && !victim.isDead()) {
+            if (sameLife.getAsBoolean()) {
                 victim.setVelocity(velocity);
-                victim.removeMetadata("alley_weapon_no_kb", AlleyPlugin.getInstance());
             }
         });
     }

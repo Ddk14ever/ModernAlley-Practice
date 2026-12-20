@@ -76,14 +76,16 @@ public class LivesMatch extends DefaultMatch {
      */
     public void reduceLife(Player player, MatchGamePlayerData data) {
         data.setLives(data.getLives() - 1);
-        player.setMaxHealth(20.0D);
-        player.setHealth(player.getMaxHealth());
+        if (!player.isDead()) {
+            player.setMaxHealth(20.0D);
+            player.setHealth(player.getMaxHealth());
+        }
     }
 
     @Override
     public void handleParticipant(Player player, MatchGamePlayer gamePlayer) {
-        MatchGamePlayerData data = this.getGamePlayer(player).getData();
-        this.reduceLife(player, data);
+        MatchGamePlayerData data = gamePlayer.getData();
+        if (!gamePlayer.isDisconnected()) this.reduceLife(player, data);
 
         if (data.getLives() <= 0) {
             gamePlayer.setEliminated(true);
@@ -94,6 +96,8 @@ public class LivesMatch extends DefaultMatch {
 
     @Override
     public void handleRespawn(Player player) {
+        if (!this.canRespawn(player)) return;
+        if (player.isDead()) player.spigot().respawn();
         PlayerUtil.reset(player, true, false);
 
         // A respawned Lives player gets one second of complete protection,
@@ -101,10 +105,12 @@ public class LivesMatch extends DefaultMatch {
         player.setMaxHealth(20.0D);
         player.setHealth(player.getMaxHealth());
         player.setInvulnerable(true);
+        int respawnLife = this.getFromAllGamePlayers(player).getData().getLives();
         new BukkitRunnable() {
             @Override
             public void run() {
-                if (player.isOnline() && player.isValid()) {
+                if (LivesMatch.this.canRespawn(player)
+                        && LivesMatch.this.getFromAllGamePlayers(player).getData().getLives() == respawnLife) {
                     player.setInvulnerable(false);
                 }
             }
@@ -115,5 +121,6 @@ public class LivesMatch extends DefaultMatch {
 
         this.giveLoadout(player, this.getKit());
         this.applyColorKit(player);
+        this.completeRespawn(player);
     }
 }

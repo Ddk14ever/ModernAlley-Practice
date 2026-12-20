@@ -57,6 +57,7 @@ public class EventsMenu extends Menu {
                             CC.MENU_BAR,
                             "&fHost: &6" + this.event.getHostName(),
                             "&fKit: &6" + this.event.getKit().getDisplayName(),
+                            "&fArena: &6" + this.event.getArenaName(),
                             "&fMode: &6" + this.event.getMode().getDisplayName(),
                             "&fState: &6" + this.event.getState().getDisplayName(),
                             "&fPlayers: &6" + this.event.getParticipants().size() + "&7/&6" + this.event.getMaxPlayers(),

@@ -2,6 +2,7 @@ package dev.revere.alley.feature.knockback.listener;
 
 import com.destroystokyo.paper.event.player.PlayerLaunchProjectileEvent;
 import dev.revere.alley.AlleyPlugin;
+import dev.revere.alley.common.ProjectileLaunchPosition;
 import dev.revere.alley.feature.knockback.KnockbackManager;
 import dev.revere.alley.feature.knockback.KnockbackProfile;
 import dev.revere.alley.feature.match.MatchService;
@@ -35,8 +36,6 @@ public class PotionMotionListener implements Listener {
 
     private final KnockbackManager manager;
     private final Set<UUID> customLaunchShooters = new HashSet<>();
-    private Method projectileGetHandleMethod;
-    private Method setPositionMethod;
     private Method playerGetHandleMethod;
     private Method getKnownMovementMethod;
     private Method levelMethod;
@@ -46,7 +45,6 @@ public class PotionMotionListener implements Listener {
     private Method vectorZMethod;
     private Field miscField;
     private Field disableRelativeVelocityField;
-    private boolean nmsOffsetWarningLogged;
     private boolean speedCompensationWarningLogged;
 
     public PotionMotionListener(KnockbackManager manager) {
@@ -212,16 +210,7 @@ public class PotionMotionListener implements Listener {
             location.add(direction.normalize().multiply(compensatedHorizontalOffset));
         }
         location.add(0.0, verticalOffset, 0.0);
-        if (!setInitialPosition(projectile, location)) {
-            AlleyPlugin.getInstance().getServer().getScheduler().runTask(
-                    AlleyPlugin.getInstance(),
-                    () -> {
-                        if (projectile.isValid()) {
-                            projectile.teleport(location);
-                        }
-                    }
-            );
-        }
+        ProjectileLaunchPosition.move(projectile, location);
     }
 
     private double getHorizontalMovementSpeed(Player player) {
@@ -240,28 +229,4 @@ public class PotionMotionListener implements Listener {
         return Math.hypot(velocity.getX(), velocity.getZ());
     }
 
-    private boolean setInitialPosition(Projectile projectile, Location location) {
-        try {
-            if (this.projectileGetHandleMethod == null
-                    || !this.projectileGetHandleMethod.getDeclaringClass().isInstance(projectile)) {
-                this.projectileGetHandleMethod = projectile.getClass().getMethod("getHandle");
-            }
-            Object handle = this.projectileGetHandleMethod.invoke(projectile);
-            if (this.setPositionMethod == null
-                    || !this.setPositionMethod.getDeclaringClass().isInstance(handle)) {
-                this.setPositionMethod = handle.getClass().getMethod(
-                        "setPos", double.class, double.class, double.class);
-            }
-            this.setPositionMethod.invoke(handle, location.getX(), location.getY(), location.getZ());
-            return true;
-        } catch (ReflectiveOperationException | RuntimeException exception) {
-            if (!this.nmsOffsetWarningLogged) {
-                this.nmsOffsetWarningLogged = true;
-                AlleyPlugin.getInstance().getLogger().warning(
-                        "Unable to set the potion spawn offset through NMS; using Bukkit teleport fallback: "
-                                + exception.getClass().getSimpleName());
-            }
-            return false;
-        }
-    }
 }

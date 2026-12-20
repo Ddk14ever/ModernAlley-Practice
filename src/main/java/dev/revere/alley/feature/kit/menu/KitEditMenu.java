@@ -596,14 +596,16 @@ public class KitEditMenu extends Menu {
         @Override
         public ItemStack getButtonItem(Player player) {
             String resourceKit = this.kit.getSkyWarsResourceKit();
+            String premiumResourceKit = this.kit.getSkyWarsPremiumResourceKit();
             return new ItemBuilder(Material.CHEST)
                     .name("&b&lSkyWars Resource Kit")
                     .lore(
                             CC.MENU_BAR,
-                            "&7Selected: &f" + (resourceKit == null || resourceKit.isEmpty() ? "Not Set" : resourceKit),
+                            "&7Normal Chest: &f" + (resourceKit == null || resourceKit.isEmpty() ? "Not Set" : resourceKit),
+                            "&7Premium Chest: &f" + (premiumResourceKit == null || premiumResourceKit.isEmpty() ? "Not Set" : premiumResourceKit),
                             "",
-                            "&eClick &7to select the Kit whose items",
-                            "&7will be randomly placed in SkyWars chests.",
+                            "&eClick &7to choose a chest type, then",
+                            "&7select the Kit used for its loot.",
                             CC.MENU_BAR
                     )
                     .hideMeta()
@@ -613,7 +615,7 @@ public class KitEditMenu extends Menu {
         @Override
         public void clicked(Player player, ClickType clickType) {
             if (clickType != ClickType.LEFT) return;
-            new SkyWarsResourceKitSelectionMenu(this.kit).openMenu(player);
+            new SkyWarsChestTypeMenu(this.kit).openMenu(player);
             this.playNeutral(player);
         }
     }

@@ -4,10 +4,12 @@ import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.common.logger.Logger;
 import dev.revere.alley.common.reflect.Reflection;
 import dev.revere.alley.common.text.CC;
+import dev.revere.alley.common.version.ClientVersionService;
 import dev.revere.alley.core.locale.LocaleService;
 import dev.revere.alley.core.locale.internal.impl.VisualsLocaleImpl;
 import dev.revere.alley.core.profile.Profile;
 import dev.revere.alley.core.profile.ProfileService;
+import dev.revere.alley.feature.bot.match.BotMatchSession;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.entity.Player;
@@ -33,6 +35,7 @@ public class ActionBarReflectionServiceImpl implements Reflection {
      *                        显示消息的持续时间（以秒为单位）。
      */
     public void sendMessage(Player player, String message, int durationSeconds) {
+        if (!canReceiveActionBar(player)) return;
         try {
             Component component = SERIALIZER.deserialize(CC.translate(message));
             player.sendActionBar(component);
@@ -41,7 +44,7 @@ public class ActionBarReflectionServiceImpl implements Reflection {
                 new BukkitRunnable() {
                     @Override
                     public void run() {
-                        player.sendActionBar(Component.empty());
+                        if (canReceiveActionBar(player)) player.sendActionBar(Component.empty());
                     }
                 }.runTaskLater(AlleyPlugin.getInstance(), durationSeconds * 20L);
             }
@@ -60,12 +63,20 @@ public class ActionBarReflectionServiceImpl implements Reflection {
      *                要发送的消息。
      */
     public void sendMessage(Player player, String message) {
+        if (!canReceiveActionBar(player)) return;
         try {
             Component component = SERIALIZER.deserialize(CC.translate(message));
             player.sendActionBar(component);
         } catch (Exception exception) {
             Logger.logException("An error occurred while trying to send an action bar message to " + player.getName(), exception);
         }
+    }
+
+    private boolean canReceiveActionBar(Player player) {
+        if (player == null || !player.isOnline()
+                || player.getScoreboardTags().contains(BotMatchSession.BOT_ENTITY_TAG)) return false;
+        // The 1.7 protocol has no ActionBar, including the delayed clear.
+        return !AlleyPlugin.getInstance().getService(ClientVersionService.class).isLegacy17(player);
     }
 
     /**

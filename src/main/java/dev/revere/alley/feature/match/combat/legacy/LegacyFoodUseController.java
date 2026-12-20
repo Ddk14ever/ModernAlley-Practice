@@ -3,33 +3,55 @@ package dev.revere.alley.feature.match.combat.legacy;
 import com.comphenix.protocol.PacketType;
 import com.comphenix.protocol.ProtocolLibrary;
 import com.comphenix.protocol.events.ListenerPriority;
+import com.comphenix.protocol.events.ListenerOptions;
 import com.comphenix.protocol.events.PacketAdapter;
 import com.comphenix.protocol.events.PacketContainer;
 import com.comphenix.protocol.events.PacketEvent;
+import com.comphenix.protocol.wrappers.EnumWrappers;
 import com.comphenix.protocol.wrappers.WrappedDataValue;
 import com.comphenix.protocol.wrappers.WrappedDataWatcher;
 import dev.revere.alley.AlleyPlugin;
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.Consumable;
+import io.papermc.paper.datacomponent.item.FoodProperties;
 import io.papermc.paper.datacomponent.item.consumable.ItemUseAnimation;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Listener;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.player.PlayerItemConsumeEvent;
+import org.bukkit.event.player.PlayerItemHeldEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import io.papermc.paper.event.player.PlayerStopUsingItemEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Keeps server consumption native while spoofing the local 1.8 run-eating state. */
-final class LegacyFoodUseController {
+final class LegacyFoodUseController implements Listener {
     private static final byte USING_ITEM_FLAG = 0x01;
     private static final long CLIENT_USE_INTERRUPT_TICKS = 5L;
+    private static final long RELEASE_CONFIRM_TICKS = 2L;
 
+    private final LegacyCombatService service;
     private final Set<UUID> interruptedPlayers = ConcurrentHashMap.newKeySet();
     private final Set<UUID> retryBlockedPlayers = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> rightUseHeldPlayers = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> activityAfterReleasePlayers = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, EquipmentSlot> useHands = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> releaseGenerations = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> releaseTicks = new ConcurrentHashMap<>();
     private Method getHandleMethod;
     private Method getEntityDataMethod;
     private Method entityDataGetMethod;
@@ -39,7 +61,9 @@ final class LegacyFoodUseController {
     private Integer livingFlagsIndex;
     private boolean warningLogged;
 
-    LegacyFoodUseController() {
+    LegacyFoodUseController(LegacyCombatService service) {
+        this.service = service;
+        Bukkit.getPluginManager().registerEvents(this, AlleyPlugin.getInstance());
         ProtocolLibrary.getProtocolManager().addPacketListener(new PacketAdapter(
                 AlleyPlugin.getInstance(), ListenerPriority.HIGHEST,
                 PacketType.Play.Server.ENTITY_METADATA) {
@@ -58,6 +82,157 @@ final class LegacyFoodUseController {
                 }
             }
         });
+        ProtocolLibrary.getProtocolManager().addPacketListener(new PacketAdapter(
+                AlleyPlugin.getInstance(), ListenerPriority.LOWEST,
+                List.of(PacketType.Play.Client.BLOCK_DIG, PacketType.Play.Client.USE_ENTITY,
+                        PacketType.Play.Client.ARM_ANIMATION, PacketType.Play.Client.USE_ITEM),
+                ListenerOptions.SYNC) {
+            @Override
+            public void onPacketReceiving(PacketEvent event) {
+                Player player = event.getPlayer();
+                UUID playerId = player.getUniqueId();
+                if (!LegacyFoodUseController.this.service.hasOldFood(playerId)) return;
+                if (event.getPacketType() == PacketType.Play.Client.USE_ITEM) {
+                    EnumWrappers.Hand hand = event.getPacket().getHands().readSafely(0);
+                    if (hand == null) hand = EnumWrappers.Hand.MAIN_HAND;
+                    EquipmentSlot equipmentSlot = hand == EnumWrappers.Hand.OFF_HAND
+                            ? EquipmentSlot.OFF_HAND : EquipmentSlot.HAND;
+                    ItemStack held = equipmentSlot == EquipmentSlot.OFF_HAND
+                            ? player.getInventory().getItemInOffHand()
+                            : player.getInventory().getItemInMainHand();
+                    if (!canConsume(player, held)) {
+                        rightUseHeldPlayers.remove(playerId);
+                        useHands.remove(playerId);
+                        return;
+                    }
+                    useHands.put(playerId, equipmentSlot);
+                    rightUseHeldPlayers.add(playerId);
+                    releaseTicks.remove(playerId);
+                    releaseGenerations.merge(playerId, 1, Integer::sum);
+                    activityAfterReleasePlayers.remove(playerId);
+                    scheduleResume(player, 1L);
+                    return;
+                }
+                if (event.getPacketType() == PacketType.Play.Client.USE_ENTITY) {
+                    if (event.getPacket().getEntityUseActions().readSafely(0)
+                            == EnumWrappers.EntityUseAction.ATTACK) {
+                        noteNonReleaseActivity(player, playerId);
+                    }
+                    return;
+                }
+
+                if (event.getPacketType() == PacketType.Play.Client.ARM_ANIMATION) {
+                    noteNonReleaseActivity(player, playerId);
+                    return;
+                }
+
+                EnumWrappers.PlayerDigType action = event.getPacket().getPlayerDigTypes().readSafely(0);
+                if (action == EnumWrappers.PlayerDigType.START_DESTROY_BLOCK) {
+                    noteNonReleaseActivity(player, playerId);
+                    return;
+                }
+                if (action != EnumWrappers.PlayerDigType.RELEASE_USE_ITEM
+                        || (!rightUseHeldPlayers.contains(playerId) && !isConsuming(player))) return;
+
+                // Defer a release briefly. Legacy clients can send it alongside
+                // attack/swing packets even while right-click remains held.
+                event.setCancelled(true);
+                int generation = releaseGenerations.merge(playerId, 1, Integer::sum);
+                releaseTicks.put(playerId, Bukkit.getCurrentTick());
+                activityAfterReleasePlayers.remove(playerId);
+                AlleyPlugin.getInstance().getServer().getScheduler().runTaskLater(
+                        AlleyPlugin.getInstance(), () -> finishPendingRelease(player, playerId, generation),
+                        RELEASE_CONFIRM_TICKS);
+            }
+        });
+    }
+
+    private void noteNonReleaseActivity(Player player, UUID playerId) {
+        if (this.rightUseHeldPlayers.contains(playerId)) this.scheduleResume(player, 1L);
+        Integer releaseTick = this.releaseTicks.get(playerId);
+        if (releaseTick != null && Bukkit.getCurrentTick() - releaseTick <= RELEASE_CONFIRM_TICKS) {
+            this.activityAfterReleasePlayers.add(playerId);
+            this.scheduleResume(player, 1L);
+        }
+    }
+
+    private void finishPendingRelease(Player player, UUID playerId, int generation) {
+        if (!Integer.valueOf(generation).equals(this.releaseGenerations.get(playerId))) return;
+        this.releaseTicks.remove(playerId);
+        if (this.activityAfterReleasePlayers.remove(playerId)) {
+            this.rightUseHeldPlayers.add(playerId);
+            this.scheduleResume(player, 1L);
+            return;
+        }
+
+        this.rightUseHeldPlayers.remove(playerId);
+        this.useHands.remove(playerId);
+        if (player.isOnline() && isConsuming(player)) player.clearActiveItem();
+    }
+
+    private void scheduleResume(Player player, long delayTicks) {
+        UUID playerId = player.getUniqueId();
+        AlleyPlugin.getInstance().getServer().getScheduler().runTaskLater(
+                AlleyPlugin.getInstance(), () -> {
+                    if (!player.isOnline() || !this.service.hasOldFood(playerId)
+                            || !this.rightUseHeldPlayers.contains(playerId) || isConsuming(player)
+                            || player.hasActiveItem()) return;
+
+                    EquipmentSlot hand = this.useHands.getOrDefault(playerId, EquipmentSlot.HAND);
+                    ItemStack held = hand == EquipmentSlot.OFF_HAND
+                            ? player.getInventory().getItemInOffHand()
+                            : player.getInventory().getItemInMainHand();
+                    if (!canConsume(player, held)) {
+                        clearTracking(player);
+                        return;
+                    }
+                    player.startUsingItem(hand);
+                }, delayTicks);
+    }
+
+    void clearTracking(Player player) {
+        UUID playerId = player.getUniqueId();
+        this.rightUseHeldPlayers.remove(playerId);
+        this.activityAfterReleasePlayers.remove(playerId);
+        this.useHands.remove(playerId);
+        this.releaseTicks.remove(playerId);
+        this.releaseGenerations.remove(playerId);
+        this.interruptedPlayers.remove(playerId);
+        this.retryBlockedPlayers.remove(playerId);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    private void onHeldSlotChange(PlayerItemHeldEvent event) {
+        clearTracking(event.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    private void onHandSwap(PlayerSwapHandItemsEvent event) {
+        clearTracking(event.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    private void onPlayerDeath(PlayerDeathEvent event) {
+        clearTracking(event.getEntity());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    private void onItemConsume(PlayerItemConsumeEvent event) {
+        clearTracking(event.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    private void onStopUsingItem(PlayerStopUsingItemEvent event) {
+        Player player = event.getPlayer();
+        UUID playerId = player.getUniqueId();
+        if (!this.service.hasOldFood(playerId) || !this.rightUseHeldPlayers.contains(playerId)
+                || this.releaseTicks.containsKey(playerId) || !isConsumable(event.getItem())) return;
+        scheduleResume(player, 1L);
+    }
+
+    @EventHandler
+    private void onPlayerQuit(PlayerQuitEvent event) {
+        clearTracking(event.getPlayer());
     }
 
     void interruptUse(Player player) {
@@ -76,6 +251,7 @@ final class LegacyFoodUseController {
         }
 
         maintainClientInterrupt(player, playerId, CLIENT_USE_INTERRUPT_TICKS - 1L);
+        if (this.rightUseHeldPlayers.contains(playerId)) scheduleResume(player, 1L);
     }
 
     private void maintainClientInterrupt(Player player, UUID playerId, long remainingTicks) {
@@ -173,13 +349,21 @@ final class LegacyFoodUseController {
 
     private boolean isConsuming(Player player) {
         if (!player.hasActiveItem()) return false;
-        ItemStack activeItem = player.getActiveItem();
-        if (activeItem.isEmpty()) return false;
+        return isConsumable(player.getActiveItem());
+    }
 
-        Consumable consumable = activeItem.getData(DataComponentTypes.CONSUMABLE);
+    private boolean isConsumable(ItemStack item) {
+        if (item == null || item.isEmpty()) return false;
+        Consumable consumable = item.getData(DataComponentTypes.CONSUMABLE);
         if (consumable == null) return false;
         ItemUseAnimation animation = consumable.animation();
         return animation == ItemUseAnimation.EAT || animation == ItemUseAnimation.DRINK;
+    }
+
+    private boolean canConsume(Player player, ItemStack item) {
+        if (!isConsumable(item)) return false;
+        FoodProperties food = item.getData(DataComponentTypes.FOOD);
+        return food == null || food.canAlwaysEat() || player.getFoodLevel() < 20;
     }
 
     private Object getHandle(Player player) throws ReflectiveOperationException {

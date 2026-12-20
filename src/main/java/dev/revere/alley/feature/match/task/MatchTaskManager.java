@@ -100,6 +100,9 @@ public class MatchTaskManager {
      *         是否已达到时间限制。
      */
     public boolean endMatchIfTimeLimitExceeded() {
+        // A Bot session owns its timeout and must settle the result before ending the match.
+        if (this.match.getBotPlayerId() != null) return false;
+
         LocaleService localeService = this.plugin.getService(LocaleService.class);
         long elapsedTime = System.currentTimeMillis() - match.getStartTime();
         long timeLimit;

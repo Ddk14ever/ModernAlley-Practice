@@ -17,6 +17,9 @@ import java.util.UUID;
 public class MatchDataSolo extends MatchData {
     private final UUID winner;
     private final UUID loser;
+    private String winnerName;
+    private String loserName;
+    private boolean botMatch;
     private Double rating;
     private String ratingEndReason;
     private MatchRatingResult ratingDetails;
@@ -42,5 +45,9 @@ public class MatchDataSolo extends MatchData {
         super(kit, arena, creationTime);
         this.loser = loser;
         this.winner = winner;
+    }
+
+    public boolean isBotHistory() {
+        return this.botMatch;
     }
 }

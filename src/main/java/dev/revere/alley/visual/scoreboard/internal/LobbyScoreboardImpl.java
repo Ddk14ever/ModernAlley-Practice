@@ -31,16 +31,18 @@ public class LobbyScoreboardImpl implements Scoreboard {
     @Override
     public List<String> getLines(Profile profile) {
         ConfigService configService = AlleyPlugin.getInstance().getService(ConfigService.class);
+        String path = profile.getParty() == null ? "scoreboard.lines.lobby" : "scoreboard.lines.party";
+        return this.getLines(profile, configService.getScoreboardConfig().getStringList(path));
+    }
+
+    public List<String> getLines(Profile profile, List<String> template) {
+        ConfigService configService = AlleyPlugin.getInstance().getService(ConfigService.class);
         ProfileService profileService = AlleyPlugin.getInstance().getService(ProfileService.class);
         LevelService levelService = AlleyPlugin.getInstance().getService(LevelService.class);
         MusicService musicService = AlleyPlugin.getInstance().getService(MusicService.class);
         CoreAdapter coreAdapter = AlleyPlugin.getInstance().getService(CoreAdapter.class);
 
         List<String> scoreboardLines = new ArrayList<>();
-        List<String> template = (profile.getParty() != null)
-                ? configService.getScoreboardConfig().getStringList("scoreboard.lines.party")
-                : configService.getScoreboardConfig().getStringList("scoreboard.lines.lobby");
-
         Optional<MusicSession> musicStateOptional = musicService.getMusicState(profile.getUuid());
 
         int currentElo = profile.getProfileData().getElo();

@@ -1,5 +1,7 @@
 duel-requests:
   accepted: '&aYou have accepted the duel request from &6{name-color}{player}&a!'
+  denied: '&cYou denied the duel request from &6{sender}&c.'
+  denied-sender: '&c{target} &fdenied your duel request.'
 duel:
   request:
     sent:
@@ -25,6 +27,10 @@ duel:
           format: ' &a(Click To Accept)'
           command: /accept {sender}
           hover: '&aClick to accept &6{sender}&a''s duel request.'
+        deny-clickable:
+          format: ' &c(Click To Deny)'
+          command: /deny {sender}
+          hover: '&cClick to deny &6{sender}&c''s duel request.'
         format:
           - ''
           - '&6&lDuel Request'
@@ -38,6 +44,10 @@ duel:
           format: ' &a(Click To Accept)'
           command: /accept {sender}
           hover: '&aClick to accept &6{sender}&a''s party duel request.'
+        deny-clickable:
+          format: ' &c(Click To Deny)'
+          command: /deny {sender}
+          hover: '&cClick to deny &6{sender}&c''s party duel request.'
         format:
           - ''
           - '&6&lParty Duel Request'
@@ -174,7 +184,8 @@ match:
         format:
           - ''
           - '&6&lMatch Results: &7(click to view)'
-          - '&aWinner: &f{winner} &7| &cLoser: &f{loser}'
+          - '&aWinner: &f{winner}{winner-rating-display}'
+          - '&cLoser: &f{loser}{loser-rating-display}'
           - ''
         winner:
           command: /inventory {winner}
@@ -186,8 +197,8 @@ match:
       enabled: true
       format:
         - '&6&lElo Changes'
-        - ' &6&l│ &f{winner} &a+{math-winner-elo} &7(&f{old-winner-elo} &7-> &f{new-winner-elo})'
-        - ' &6&l│ &f{loser} &c-{math-loser-elo} &7(&f{old-loser-elo} &7-> &f{new-loser-elo})'
+        - ' &6&l│ &f{winner} {winner-elo-change} &7(&f{old-winner-elo} &7-> &f{new-winner-elo})'
+        - ' &6&l│ &f{loser} {loser-elo-change} &7(&f{old-loser-elo} &7-> &f{new-loser-elo})'
         - ''
   blocks-reset:
     enabled: true

@@ -81,10 +81,13 @@ public class MatchScoreboardHideAndSeek extends BaseMatchScoreboard {
         }
 
         String timeLeft = TimeUtil.formatTimeFromSeconds(match.getPhaseSecondsRemaining());
+        MatchGamePlayer gamePlayer = match.getGamePlayer(player);
+        String kills = gamePlayer == null ? "0" : String.valueOf(gamePlayer.getData().getKills());
 
         return baseLine
                 .replace("{player-role}", playerRole)
                 .replace("{time-left}", timeLeft)
+                .replace("{kills}", kills)
                 .replace("{hiders-alive}", String.valueOf(hidersAlive))
                 .replace("{hiders-total}", String.valueOf(hiders.getPlayerSize()))
                 .replace("{seekers-alive}", String.valueOf(seekersAlive))

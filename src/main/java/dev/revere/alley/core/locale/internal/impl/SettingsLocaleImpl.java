@@ -15,6 +15,14 @@ import java.util.Collections;
 public enum SettingsLocaleImpl implements LocaleEntry {
     AUTO_UPDATE_BOOLEAN("settings.yml", "plugin.auto-update", true),
 
+    RATING_ELO_ENABLED("settings.yml", "rating-elo.enabled", false),
+    RATING_ELO_K_FACTOR("settings.yml", "rating-elo.k-factor", 24.0D),
+    RATING_ELO_EXPECTATION_DIVISOR("settings.yml", "rating-elo.expectation-divisor", 400.0D),
+    RATING_ELO_MINIMUM_RATING_WEIGHT("settings.yml", "rating-elo.minimum-rating-weight", 0.45D),
+    RATING_ELO_MAXIMUM_RATING_WEIGHT("settings.yml", "rating-elo.maximum-rating-weight", 0.70D),
+    RATING_ELO_FULL_CONFIDENCE_HITS("settings.yml", "rating-elo.full-confidence-hits", 40.0D),
+    RATING_ELO_MAXIMUM_CHANGE("settings.yml", "rating-elo.maximum-change", 30),
+
     BLOCKED_CRAFTING_ITEMS_LIST("settings.yml", "crafting-operations.blocked-items", Collections.emptyList()),
 
     COMMAND_ANTI_SYNTAX_MESSAGE("settings.yml", "commands.anti-syntax-message", "&cYou cannot execute {argument}."),

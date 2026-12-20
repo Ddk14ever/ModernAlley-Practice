@@ -44,6 +44,7 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityRegainHealthEvent;
 import org.bukkit.event.player.PlayerToggleSprintEvent;
+import org.bukkit.potion.PotionEffectType;
 
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -71,8 +72,8 @@ public class MatchDamageListener implements Listener {
         if (profile.getState() == ProfileState.PLAYING) {
             Match match = profile.getMatch();
             if (match == null) return;
-            // Respawn countdown players remain PLAYING and clear their dead
-            // flag. Spectator mode must protect them from void/environment hits.
+            // Respawn countdown players remain PLAYING. Spectator mode must
+            // protect them from void/environment hits until respawning completes.
             if (player.getGameMode() == GameMode.SPECTATOR) {
                 event.setCancelled(true);
                 MatchRespawnHealth.restore(player);
@@ -101,7 +102,8 @@ public class MatchDamageListener implements Listener {
                 return;
             }
 
-            if (match.getGamePlayer(player).isDead()) {
+            MatchGamePlayer gamePlayer = match.getGamePlayer(player);
+            if (gamePlayer == null || gamePlayer.isDead() || gamePlayer.isEliminated()) {
                 event.setCancelled(true);
                 return;
             }
@@ -221,6 +223,7 @@ public class MatchDamageListener implements Listener {
 
         Profile damagedProfile = profileService.getProfile(damaged.getUniqueId());
         Profile attackerProfile = profileService.getProfile(attacker.getUniqueId());
+        if (damagedProfile == null || attackerProfile == null) return;
 
         if (damagedProfile.getState() == ProfileState.SPECTATING || attackerProfile.getState() == ProfileState.SPECTATING) {
             event.setCancelled(true);
@@ -244,12 +247,11 @@ public class MatchDamageListener implements Listener {
                 return;
             }
 
-            if (match.getGamePlayer(damaged).isDead() || match.getGamePlayer(attacker).isDead()) {
-                event.setCancelled(true);
-                return;
-            }
-
-            if (match.getGamePlayer(attacker).isDead()) {
+            MatchGamePlayer damagedPlayer = match.getGamePlayer(damaged);
+            MatchGamePlayer attackingPlayer = match.getGamePlayer(attacker);
+            if (damagedPlayer == null || attackingPlayer == null
+                    || damagedPlayer.isDead() || damagedPlayer.isEliminated()
+                    || attackingPlayer.isDead() || attackingPlayer.isEliminated()) {
                 event.setCancelled(true);
                 return;
             }
@@ -300,6 +302,11 @@ public class MatchDamageListener implements Listener {
         if (melee) {
             var attackerData = attackingPlayer.getData();
             attackerData.handleAttack();
+            boolean critical = knockbackManager.usesLegacyCombat(match.getKit())
+                    ? isLegacyCriticalHit(attacker) : event.isCritical();
+            if (critical) {
+                attackerData.incrementCriticalHits();
+            }
             if (knockbackManager.isLegacyKnockback(attacker)) {
                 var result = knockbackManager.recordLegacyMeleeHit(attacker);
                 attackerData.handleLegacyWTap(result.attempt(), result.success());
@@ -334,6 +341,14 @@ public class MatchDamageListener implements Listener {
             Player opponentPlayer = gamePlayer.getTeamPlayer();
             if (opponentPlayer != null) match.handleDeath(opponentPlayer, EntityDamageEvent.DamageCause.ENTITY_ATTACK);
         });
+    }
+
+    private static boolean isLegacyCriticalHit(Player attacker) {
+        return attacker.getFallDistance() > 0.0f
+                && !attacker.isOnGround() && !attacker.isClimbing()
+                && !attacker.isInWater()
+                && !attacker.hasPotionEffect(PotionEffectType.BLINDNESS)
+                && attacker.getVehicle() == null;
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

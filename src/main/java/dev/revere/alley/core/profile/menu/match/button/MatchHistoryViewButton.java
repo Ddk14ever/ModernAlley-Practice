@@ -44,8 +44,13 @@ public class MatchHistoryViewButton extends Button {
 
             OfflinePlayer winner = winnerUUID == null ? null : Bukkit.getOfflinePlayer(winnerUUID);
             OfflinePlayer loser = loserUUID == null ? null : Bukkit.getOfflinePlayer(loserUUID);
-            String winnerName = participantName(winner);
-            String loserName = participantName(loser);
+            boolean botMatch = matchDataSolo.isBotHistory();
+            String winnerFallback = winnerUUID.equals(player.getUniqueId())
+                    ? player.getName() : botMatch ? "Bot" : null;
+            String loserFallback = loserUUID.equals(player.getUniqueId())
+                    ? player.getName() : botMatch ? "Bot" : null;
+            String winnerName = participantName(matchDataSolo.getWinnerName(), winner, winnerFallback);
+            String loserName = participantName(matchDataSolo.getLoserName(), loser, loserFallback);
 
             DateFormatter dateFormatter = new DateFormatter(DateFormat.DATE_PLUS_TIME, matchDataSolo.getCreationTime());
             String date = dateFormatter.getDateFormat().format(dateFormatter.getDate());
@@ -72,7 +77,6 @@ public class MatchHistoryViewButton extends Button {
             lore.add("&aClick to view more details!");
             return new ItemBuilder(Material.PLAYER_HEAD)
                     .name("&a&l" + winnerName + " &7vs &c&l" + loserName + " &7(" + rankedStatus + "&7)")
-                    .setSkullOwner(winner)
                     .lore(lore)
                     .hideMeta()
                     .durability(3)
@@ -88,13 +92,14 @@ public class MatchHistoryViewButton extends Button {
         }
     }
 
-    private static String participantName(OfflinePlayer participant) {
-        if (participant == null) {
-            return "Unknown";
-        }
+    private static String participantName(String storedName, OfflinePlayer participant, String fallbackName) {
+        if (storedName != null && !storedName.isBlank()) return storedName;
+        if (participant == null) return fallbackName == null ? "Unknown" : fallbackName;
 
         String name = participant.getName();
-        return name == null || name.isBlank() ? participant.getUniqueId().toString() : name;
+        return name == null || name.isBlank()
+                ? fallbackName == null ? participant.getUniqueId().toString() : fallbackName
+                : name;
     }
 
     @Override

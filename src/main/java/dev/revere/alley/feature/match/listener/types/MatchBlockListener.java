@@ -11,10 +11,12 @@ import dev.revere.alley.core.profile.Profile;
 import dev.revere.alley.core.profile.ProfileService;
 import dev.revere.alley.core.profile.enums.ProfileState;
 import dev.revere.alley.feature.arena.internal.types.StandAloneArena;
+import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingBuildImpl;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingBreakArenaBlocksImpl;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingLuckyBlock;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingTimedBlocksImpl;
+import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingUseFunctionalBlocks;
 import dev.revere.alley.feature.luckyblock.LuckyBlockService;
 import dev.revere.alley.feature.kit.setting.types.mode.*;
 import dev.revere.alley.feature.match.Match;
@@ -79,16 +81,31 @@ public class MatchBlockListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     private void onFluidHeightLimit(BlockFromToEvent event) {
-        Match match = findBuildMatchTracking(event.getBlock().getLocation());
+        Match match = findMatchForFluid(event.getBlock().getLocation());
         if (match != null && match.getArena() instanceof StandAloneArena arena
                 && event.getToBlock().getY() > arena.getHeightLimit()) {
             event.setCancelled(true);
         }
     }
 
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    private void protectArenaBlocksFromFluid(BlockFromToEvent event) {
+        Block destination = event.getToBlock();
+        if (destination.getType().isAir() || destination.isLiquid() || !destination.isPassable()) return;
+
+        Match match = findMatchForFluid(event.getBlock().getLocation());
+        if (match == null) match = findMatchForFluid(destination.getLocation());
+        if (match == null) return;
+
+        if (!match.getKit().isSettingEnabled(KitSettingBreakArenaBlocksImpl.class)
+                && !match.getPlacedBlocks().containsValue(destination.getLocation())) {
+            event.setCancelled(true);
+        }
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBlockFromEvent(BlockFromToEvent event) {
-        Match match = findBuildMatchTracking(event.getBlock().getLocation());
+        Match match = findMatchForFluid(event.getBlock().getLocation());
         if (match == null) return;
 
         Block destination = event.getToBlock();
@@ -117,12 +134,12 @@ public class MatchBlockListener implements Listener {
                 && formedType != Material.STONE) return;
 
         Block formedBlock = event.getBlock();
-        Match match = findBuildMatchTracking(formedBlock.getLocation());
+        Match match = findMatchForFluid(formedBlock.getLocation());
         if (match == null) {
             for (BlockFace face : FLUID_NEIGHBORS) {
                 Block neighbor = formedBlock.getRelative(face);
                 if (neighbor.getType() != Material.WATER && neighbor.getType() != Material.LAVA) continue;
-                match = findBuildMatchTracking(neighbor.getLocation());
+                match = findMatchForFluid(neighbor.getLocation());
                 if (match != null) break;
             }
         }
@@ -395,6 +412,7 @@ public class MatchBlockListener implements Listener {
 
                         StandAloneArena arena = (StandAloneArena) match.getArena();
                         if (!block.getType().name().endsWith("_BED")) {
+                            match.addBlockToBrokenBlocksMap(block.getState(), block.getLocation());
                             return;
                         }
 
@@ -431,13 +449,9 @@ public class MatchBlockListener implements Listener {
 
                     BlockState blockState = event.getBlock().getState();
 
-                    if (match.getPlacedBlocks().containsKey(blockState)) {
+                    if (match.getPlacedBlocks().containsValue(block.getLocation())) {
                         match.removeBlockFromPlacedBlocksMap(blockState, event.getBlock().getLocation());
                     } else if (breakArenaBlocks) {
-                        // Arena blocks are restored at the end of the match, so they
-                        // should not drop any items when broken.
-                        event.setDropItems(false);
-                        event.setExpToDrop(0);
                         match.addBlockToBrokenBlocksMap(blockState, event.getBlock().getLocation());
                     } else {
                         event.setCancelled(true);
@@ -709,12 +723,30 @@ public class MatchBlockListener implements Listener {
 
     @EventHandler
     private void onDoorOpen(PlayerInteractEvent event) {
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
         Player player = event.getPlayer();
         LocaleService localeService = AlleyPlugin.getInstance().getService(LocaleService.class);
         ProfileService profileService = AlleyPlugin.getInstance().getService(ProfileService.class);
         Profile profile = profileService.getProfile(player.getUniqueId());
 
-        if (profile.getState() != ProfileState.PLAYING) return;
+        if (profile == null) return;
+        Kit kit;
+        if (profile.getState() == ProfileState.PLAYING && profile.getMatch() != null) {
+            kit = profile.getMatch().getKit();
+        } else if (profile.getState() == ProfileState.FFA && profile.getFfaMatch() != null) {
+            kit = profile.getFfaMatch().getKit();
+        } else {
+            return;
+        }
+        Block clickedBlock = event.getClickedBlock();
+        if (clickedBlock == null) return;
+        if (ListenerUtil.isFunctionalBlock(clickedBlock.getType())
+                && !kit.isSettingEnabled(KitSettingUseFunctionalBlocks.class)) {
+            // Only block the block action: buckets, food and block placement still use the item path.
+            event.setUseInteractedBlock(Event.Result.DENY);
+            player.sendMessage(localeService.getString(GameMessagesLocaleImpl.MATCH_CANNOT_INTERACT_DURING_MATCH));
+            return;
+        }
         if (profile.getMatch() == null) return;
         if (profile.getMatch().getKit().isSettingEnabled(KitSettingRaiding.class)) {
             Block block = event.getClickedBlock();
@@ -728,27 +760,12 @@ public class MatchBlockListener implements Listener {
 
                 GameParticipant<MatchGamePlayer> participant = profile.getMatch().getParticipant(player);
                 if (participant.getLeader().getData().getRole() == BaseRaiderRole.RAIDER && ListenerUtil.isInteractiveBlock(block.getType())) {
-                    if (event.getPlayer().isSneaking() && event.getItem().getType() == Material.ENDER_PEARL && event.getAction() == Action.RIGHT_CLICK_BLOCK && event.getClickedBlock().getType().name().contains("FENCE")) {
+                    if (event.getPlayer().isSneaking() && event.getItem() != null && event.getItem().getType() == Material.ENDER_PEARL && event.getClickedBlock().getType().name().contains("FENCE")) {
                         return;
                     }
                     event.setCancelled(true);
                     player.sendMessage(localeService.getString(GameMessagesLocaleImpl.MATCH_CANNOT_INTERACT_AS_RAIDER));
                 }
-            }
-        } else {
-            if (event.getClickedBlock() == null) {
-                return;
-            }
-
-            if (ListenerUtil.isInteractiveBlock(event.getClickedBlock().getType())) {
-                if (isBucket(event.getItem())) {
-                    // Deny opening the block without also denying the bucket item.
-                    // Preserve any item denial already applied by another listener.
-                    event.setUseInteractedBlock(Event.Result.DENY);
-                    return;
-                }
-                event.setCancelled(true);
-                player.sendMessage(localeService.getString(GameMessagesLocaleImpl.MATCH_CANNOT_INTERACT_DURING_MATCH));
             }
         }
     }
@@ -915,12 +932,16 @@ public class MatchBlockListener implements Listener {
         player.teleport(teleportLocation);
     }
 
-    private Match findBuildMatchTracking(Location location) {
+    private Match findMatchForFluid(Location location) {
+        if (location == null || location.getWorld() == null) return null;
         MatchService matchService = AlleyPlugin.getInstance().getService(MatchService.class);
         for (Match match : matchService.getMatches()) {
             if (match.getState() != MatchState.RUNNING) continue;
-            if (!match.getKit().isSettingEnabled(KitSettingBuildImpl.class)) continue;
-            if (match.getPlacedBlocks().containsValue(location)) return match;
+            Location minimum = match.getArena().getMinimum();
+            Location maximum = match.getArena().getMaximum();
+            if (minimum == null || maximum == null || minimum.getWorld() != location.getWorld()
+                    || maximum.getWorld() != location.getWorld()) continue;
+            if (isWithinBounds(location, minimum, maximum)) return match;
         }
         return null;
     }

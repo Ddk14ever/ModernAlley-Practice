@@ -44,7 +44,7 @@ public enum MatchSettingType {
                     CC.MENU_BAR
             )),
 
-    KILL_EFFECTS(19, "&6&lKill Effects", Material.NETHER_STAR,
+    KILL_EFFECTS(19, "&6&lKill Effects", Material.DIAMOND_SWORD,
             settings -> viewLore("Customize the effect played", "when you defeat an opponent.")),
 
     SWING_SLOWLY(20, "&6&lSwing Slowly", Material.GOLDEN_PICKAXE,

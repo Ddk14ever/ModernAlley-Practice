@@ -1,6 +1,7 @@
 package dev.revere.alley.feature.event;
 
 import dev.revere.alley.bootstrap.lifecycle.Service;
+import dev.revere.alley.feature.arena.Arena;
 import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.feature.match.Match;
 import org.bukkit.entity.Player;
@@ -8,7 +9,7 @@ import org.bukkit.entity.Player;
 import java.util.List;
 
 public interface EventService extends Service {
-    HostedEvent hostEvent(Player host, EventType type, EventMode mode, Kit kit);
+    HostedEvent hostEvent(Player host, EventType type, EventMode mode, Kit kit, Arena arena);
 
     boolean joinEvent(Player player, HostedEvent event);
 

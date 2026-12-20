@@ -46,6 +46,7 @@ public class CheckpointMatch extends DefaultMatch {
 
     @Override
     public void handleRespawn(Player player) {
+        if (!this.canRespawn(player)) return;
         PlayerUtil.reset(player, true, true);
 
         MatchGamePlayer gamePlayer = this.getGamePlayer(player);
@@ -55,9 +56,10 @@ public class CheckpointMatch extends DefaultMatch {
             checkpoint = this.getParticipantA().containsPlayer(player.getUniqueId()) ? getArena().getPos1() : getArena().getPos2();
         }
 
-        player.teleportAsync(checkpoint);
+        player.teleport(checkpoint);
 
         this.giveLoadout(player, this.getKit());
         this.applyColorKit(player);
+        this.completeRespawn(player);
     }
 }

@@ -4,6 +4,7 @@ import dev.revere.alley.common.text.CC;
 import dev.revere.alley.feature.arena.Arena;
 import dev.revere.alley.feature.arena.ArenaService;
 import dev.revere.alley.feature.arena.internal.types.StandAloneArena;
+import dev.revere.alley.feature.event.skywars.SkyWarsChestType;
 import dev.revere.alley.feature.event.skywars.SkyWarsLoot;
 import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.feature.kit.KitService;
@@ -27,8 +28,8 @@ public class SkyWarsCommand extends BaseCommand {
         player.sendMessage(CC.translate(" &b/skywars spawn add <arena> &7- Add a spawn at your location."));
         player.sendMessage(CC.translate(" &b/skywars spawn remove <arena> <number> &7- Remove a spawn."));
         player.sendMessage(CC.translate(" &b/skywars spawn list <arena> &7- List configured spawns."));
-        player.sendMessage(CC.translate(" &b/skywars lootkit <skywarsKit> <resourceKit> &7- Set chest resource Kit."));
-        player.sendMessage(CC.translate(" &7Use /arena addkit <arena> <skywarsKit> to link the arena and event Kit."));
+        player.sendMessage(CC.translate(" &b/skywars lootkit <skywarsKit> <resourceKit> [normal|premium] &7- Set chest loot."));
+        player.sendMessage(CC.translate(" &7Enable UseFunctionalBlocks on the event Kit to allow opening chests."));
     }
 
     @CommandData(name = "skywars.arena.set", isAdminOnly = true,
@@ -159,7 +160,7 @@ public class SkyWarsCommand extends BaseCommand {
     }
 
     @CommandData(name = "skywars.lootkit", isAdminOnly = true,
-            usage = "skywars lootkit <skywarsKit> <resourceKit>", description = "Selects the source kit used for SkyWars chests.")
+            usage = "skywars lootkit <skywarsKit> <resourceKit> [normal|premium]", description = "Selects the resource kit for a SkyWars chest type.")
     public void setLootKit(CommandArgs command) {
         if (command.length() < 2) {
             command.sendUsage();
@@ -168,6 +169,15 @@ public class SkyWarsCommand extends BaseCommand {
 
         Player player = command.getPlayer();
         KitService kitService = this.plugin.getService(KitService.class);
+        SkyWarsChestType chestType = SkyWarsChestType.NORMAL;
+        if (command.length() >= 3) {
+            if (command.getArgs(2).equalsIgnoreCase("premium")) {
+                chestType = SkyWarsChestType.PREMIUM;
+            } else if (!command.getArgs(2).equalsIgnoreCase("normal")) {
+                command.sendUsage();
+                return;
+            }
+        }
         Kit skyWarsKit = kitService.getKit(command.getArgs(0));
         Kit resourceKit = kitService.getKit(command.getArgs(1));
         if (skyWarsKit == null || resourceKit == null) {
@@ -179,9 +189,9 @@ public class SkyWarsCommand extends BaseCommand {
             return;
         }
 
-        skyWarsKit.setSkyWarsResourceKit(resourceKit.getName());
+        chestType.setResourceKitName(skyWarsKit, resourceKit.getName());
         kitService.saveKit(skyWarsKit);
-        player.sendMessage(CC.translate("&aSkyWars resource kit for &b" + skyWarsKit.getName()
+        player.sendMessage(CC.translate("&a" + chestType.getDisplayName() + " resource kit for &b" + skyWarsKit.getName()
                 + " &ais now &b" + resourceKit.getName() + "&a."));
     }
 

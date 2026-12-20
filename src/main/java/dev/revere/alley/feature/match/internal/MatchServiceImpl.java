@@ -147,6 +147,9 @@ public class MatchServiceImpl implements MatchService {
             for (GameParticipant<MatchGamePlayer> participant : match.getParticipants()) {
                 for (MatchGamePlayer player : participant.getPlayers()) {
                     Player bukkitPlayer = player.getTeamPlayer();
+                    Profile profile = this.profileService.getProfiles().get(player.getUuid());
+                    if (profile != null && (profile.getMatch() != null && profile.getMatch() != match
+                            || profile.getFfaMatch() != null)) continue;
                     if (bukkitPlayer != null) {
                         legacyCombatService.removeAll(bukkitPlayer);
                     }
@@ -225,7 +228,7 @@ public class MatchServiceImpl implements MatchService {
                 for (MatchGamePlayer player : participant.getPlayers()) {
                     Player bukkitPlayer = player.getTeamPlayer();
                     if (bukkitPlayer != null) {
-                        legacyCombatService.applyKit(bukkitPlayer, kit);
+                        legacyCombatService.applyKit(bukkitPlayer, match.getKit());
                     }
                 }
             }
@@ -260,7 +263,7 @@ public class MatchServiceImpl implements MatchService {
                 for (MatchGamePlayer player : participant.getPlayers()) {
                     Player bukkitPlayer = player.getTeamPlayer();
                     if (bukkitPlayer != null) {
-                        legacyCombatService.applyKit(bukkitPlayer, kit);
+                        legacyCombatService.applyKit(bukkitPlayer, match.getKit());
                     }
                 }
             }
@@ -269,7 +272,8 @@ public class MatchServiceImpl implements MatchService {
 
     @Override
     public SkyWarsMatch createAndStartSkyWarsMatch(Kit kit, Arena arena,
-                                                    List<GameParticipant<MatchGamePlayer>> participants, Kit resourceKit) {
+                                                    List<GameParticipant<MatchGamePlayer>> participants,
+                                                    Kit resourceKit, Kit premiumResourceKit) {
         for (GameParticipant<MatchGamePlayer> participant : participants) {
             Profile profile = this.profileService.getProfile(participant.getLeader().getUuid());
             if (profile != null && profile.getMatch() != null) {
@@ -283,7 +287,7 @@ public class MatchServiceImpl implements MatchService {
                 .findFirst()
                 .orElse(null);
 
-        SkyWarsMatch match = new SkyWarsMatch(matchingQueue, kit, arena, participants, resourceKit);
+        SkyWarsMatch match = new SkyWarsMatch(matchingQueue, kit, arena, participants, resourceKit, premiumResourceKit);
         this.addMatch(match);
         startMatchWhenArenaReady(match);
 
@@ -292,7 +296,7 @@ public class MatchServiceImpl implements MatchService {
                 for (MatchGamePlayer player : participant.getPlayers()) {
                     Player bukkitPlayer = player.getTeamPlayer();
                     if (bukkitPlayer != null) {
-                        legacyCombatService.applyKit(bukkitPlayer, kit);
+                        legacyCombatService.applyKit(bukkitPlayer, match.getKit());
                     }
                 }
             }
@@ -319,7 +323,7 @@ public class MatchServiceImpl implements MatchService {
                 for (MatchGamePlayer player : participant.getPlayers()) {
                     Player bukkitPlayer = player.getTeamPlayer();
                     if (bukkitPlayer != null) {
-                        legacyCombatService.applyKit(bukkitPlayer, kit);
+                        legacyCombatService.applyKit(bukkitPlayer, match.getKit());
                     }
                 }
             }

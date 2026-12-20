@@ -14,6 +14,8 @@ import java.util.Collections;
 @Getter
 public enum GameMessagesLocaleImpl implements LocaleEntry {
     DUEL_REQUEST_ACCEPTED("messages/game-messages.yml", "duel-requests.accepted", "&aYou have accepted the duel request from &6{name-color}{player}&a!"),
+    DUEL_REQUEST_DENIED("messages/game-messages.yml", "duel-requests.denied", "&cYou denied the duel request from &6{sender}&c."),
+    DUEL_REQUEST_DENIED_SENDER("messages/game-messages.yml", "duel-requests.denied-sender", "&c{target} &fdenied your duel request."),
     DUEL_REQUEST_SENT_SOLO("messages/game-messages.yml", "duel.request.sent.solo.format", Arrays.asList(
             "",
             "&6&lDuel Request",
@@ -34,6 +36,9 @@ public enum GameMessagesLocaleImpl implements LocaleEntry {
     DUEL_REQUEST_RECEIVED_SOLO_CLICKABLE_FORMAT("messages/game-messages.yml", "duel.request.received.solo.clickable.format", " &a(Click To Accept)"),
     DUEL_REQUEST_RECEIVED_SOLO_CLICKABLE_COMMAND("messages/game-messages.yml", "duel.request.received.solo.clickable.command", "/accept {sender}"),
     DUEL_REQUEST_RECEIVED_SOLO_CLICKABLE_HOVER("messages/game-messages.yml", "duel.request.received.solo.clickable.hover", "&aClick to accept &6{sender}&a's duel request."),
+    DUEL_REQUEST_RECEIVED_SOLO_DENY_CLICKABLE_FORMAT("messages/game-messages.yml", "duel.request.received.solo.deny-clickable.format", " &c(Click To Deny)"),
+    DUEL_REQUEST_RECEIVED_SOLO_DENY_CLICKABLE_COMMAND("messages/game-messages.yml", "duel.request.received.solo.deny-clickable.command", "/deny {sender}"),
+    DUEL_REQUEST_RECEIVED_SOLO_DENY_CLICKABLE_HOVER("messages/game-messages.yml", "duel.request.received.solo.deny-clickable.hover", "&cClick to deny &6{sender}&c's duel request."),
     DUEL_REQUEST_RECEIVED_SOLO("messages/game-messages.yml", "duel.request.received.solo.format", Arrays.asList(
             "",
             "&6&lDuel Request",
@@ -47,6 +52,9 @@ public enum GameMessagesLocaleImpl implements LocaleEntry {
     DUEL_REQUEST_RECEIVED_PARTY_CLICKABLE_FORMAT("messages/game-messages.yml", "duel.request.received.party.clickable.format", " &a(Click To Accept)"),
     DUEL_REQUEST_RECEIVED_PARTY_CLICKABLE_COMMAND("messages/game-messages.yml", "duel.request.received.party.clickable.command", "/accept {sender}"),
     DUEL_REQUEST_RECEIVED_PARTY_CLICKABLE_HOVER("messages/game-messages.yml", "duel.request.received.party.clickable.hover", "&aClick to accept &6{sender}&a's party duel request."),
+    DUEL_REQUEST_RECEIVED_PARTY_DENY_CLICKABLE_FORMAT("messages/game-messages.yml", "duel.request.received.party.deny-clickable.format", " &c(Click To Deny)"),
+    DUEL_REQUEST_RECEIVED_PARTY_DENY_CLICKABLE_COMMAND("messages/game-messages.yml", "duel.request.received.party.deny-clickable.command", "/deny {sender}"),
+    DUEL_REQUEST_RECEIVED_PARTY_DENY_CLICKABLE_HOVER("messages/game-messages.yml", "duel.request.received.party.deny-clickable.hover", "&cClick to deny &6{sender}&c's party duel request."),
     DUEL_REQUEST_RECEIVED_PARTY("messages/game-messages.yml", "duel.request.received.party.format", Arrays.asList(
             "",
             "&6&lParty Duel Request",
@@ -166,7 +174,8 @@ public enum GameMessagesLocaleImpl implements LocaleEntry {
     MATCH_ENDED_MATCH_RESULT_REGULAR_FORMAT("messages/game-messages.yml", "match.ended.match-result.regular.format", Arrays.asList(
             "",
             "&6&lMatch Results: &7(click to view)",
-            "&aWinner: &f{winner} &7| &cLoser: &f{loser}",
+            "&aWinner: &f{winner}{winner-rating-display}",
+            "&cLoser: &f{loser}{loser-rating-display}",
             ""
     )),
     MATCH_ENDED_MATCH_RESULT_REGULAR_WINNER_COMMAND("messages/game-messages.yml", "match.ended.match-result.regular.winner.command", "/inventory {winner}"),
@@ -177,8 +186,8 @@ public enum GameMessagesLocaleImpl implements LocaleEntry {
     MATCH_ENDED_MATCH_RESULT_ELO_CHANGES_ENABLED_BOOLEAN("messages/game-messages.yml", "match.ended.elo-changes.enabled", true),
     MATCH_ENDED_MATCH_RESULT_ELO_CHANGES_FORMAT("messages/game-messages.yml", "match.ended.elo-changes.format", Arrays.asList(
             "&6&lElo Changes",
-            " &6&l│ &f{winner} &a+{math-winner-elo} &7(&f{old-winner-elo} &7-> &f{new-winner-elo})",
-            " &6&l│ &f{loser} &c-{math-loser-elo} &7(&f{old-loser-elo} &7-> &f{new-loser-elo})",
+            " &6&l│ &f{winner} {winner-elo-change} &7(&f{old-winner-elo} &7-> &f{new-winner-elo})",
+            " &6&l│ &f{loser} {loser-elo-change} &7(&f{old-loser-elo} &7-> &f{new-loser-elo})",
             ""
     )),
 

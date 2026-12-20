@@ -25,6 +25,9 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.UUID;
 import java.util.function.Predicate;
 
 @Service(provides = MatchRatingService.class, priority = 285)
@@ -41,22 +44,38 @@ public class MatchRatingServiceImpl implements MatchRatingService {
     @Override
     public MatchRatingResult calculate(Match match) {
         FileConfiguration config = this.configService.getRatingConfig();
-        if (!config.getBoolean(ROOT + ".enabled", true) || !match.isRanked() || !match.isAffectStatistics()
-                || match.isTeamMatch() || match.getParticipants().size() != 2
+        if (!config.getBoolean(ROOT + ".enabled", true) || !match.supportsMatchRating()
+                || match.getParticipants().size() < 2
                 || !config.getStringList(ROOT + ".eligible-end-reasons").stream()
                 .anyMatch(value -> value.equalsIgnoreCase(match.getRatingEndReason().name()))) {
             return null;
         }
 
-        GameParticipant<MatchGamePlayer> participantA = match.getParticipants().get(0);
-        GameParticipant<MatchGamePlayer> participantB = match.getParticipants().get(1);
-        if (participantA.getAllPlayers().size() != 1 || participantB.getAllPlayers().size() != 1) return null;
-
-        MatchGamePlayer playerA = participantA.getLeader();
-        MatchGamePlayer playerB = participantB.getLeader();
-        Snapshot snapshotA = this.getFinalSnapshot(playerA);
-        Snapshot snapshotB = this.getFinalSnapshot(playerB);
-        if (snapshotA == null || snapshotB == null || match.getStartTime() <= 0L) return null;
+        if (match.getStartTime() <= 0L) return null;
+        Map<UUID, MatchRatingStats> playerStats = new LinkedHashMap<>();
+        Map<UUID, List<MatchRatingStats>> opponents = new LinkedHashMap<>();
+        Map<GameParticipant<MatchGamePlayer>, List<Map.Entry<UUID, MatchRatingStats>>> participantStats = new LinkedHashMap<>();
+        for (GameParticipant<MatchGamePlayer> participant : match.getParticipants()) {
+            List<Map.Entry<UUID, MatchRatingStats>> statsForParticipant = new ArrayList<>();
+            for (MatchGamePlayer gamePlayer : participant.getAllPlayers()) {
+                Snapshot snapshot = this.getFinalSnapshot(gamePlayer);
+                if (snapshot == null) continue;
+                MatchRatingStats stats = MatchRatingStats.capture(gamePlayer.getData(), snapshot);
+                Map.Entry<UUID, MatchRatingStats> entry = Map.entry(gamePlayer.getUuid(), stats);
+                statsForParticipant.add(entry);
+                playerStats.put(gamePlayer.getUuid(), stats);
+            }
+            participantStats.put(participant, statsForParticipant);
+        }
+        if (playerStats.size() < 2) return null;
+        participantStats.forEach((participant, ownStats) -> ownStats.forEach(player -> {
+            List<MatchRatingStats> opposingStats = participantStats.entrySet().stream()
+                    .filter(entry -> entry.getKey() != participant)
+                    .flatMap(entry -> entry.getValue().stream())
+                    .map(Map.Entry::getValue)
+                    .toList();
+            opponents.put(player.getKey(), opposingStats);
+        }));
 
         Kit kit = match.getKit();
         boolean legacyCombat = this.knockbackManager.usesLegacyCombat(kit);
@@ -68,13 +87,12 @@ public class MatchRatingServiceImpl implements MatchRatingService {
             if (!this.getBoolean(profiles, path + ".enabled", true)) continue;
             metrics.put(metric, new MatchRatingCalculator.MetricSettings(
                     this.getDouble(profiles, path + ".weight", metric.getDefaultWeight()),
-                    this.getDouble(profiles, path + ".scale", metric.getDefaultScale())));
+                    this.getDouble(profiles, path + ".scale", metric.getDefaultScale()),
+                    this.getDouble(profiles, path + ".reference", metric.getDefaultReference())));
         }
 
         long endTime = match.getEndTime() > 0L ? match.getEndTime() : System.currentTimeMillis();
-        return MatchRatingCalculator.calculate(playerA.getUuid(), playerB.getUuid(),
-                MatchRatingStats.capture(playerA.getData(), snapshotA),
-                MatchRatingStats.capture(playerB.getData(), snapshotB),
+        return MatchRatingCalculator.calculate(playerStats, opponents,
                 Math.max(0L, endTime - match.getStartTime()), match.getRatingEndReason(), metrics,
                 this.finiteSetting(config, "rate-smoothing-seconds", 10.0D, 0.0D),
                 this.finiteSetting(config, "rate-prior-attempts", 5.0D, 0.0D),

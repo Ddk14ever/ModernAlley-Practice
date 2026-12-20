@@ -8,8 +8,10 @@ import dev.revere.alley.common.PlayerUtil;
 import dev.revere.alley.common.elo.EloCalculator;
 import dev.revere.alley.common.elo.EloResult;
 import dev.revere.alley.common.elo.OldEloResult;
+import dev.revere.alley.common.elo.RatingEloCalculator;
 import dev.revere.alley.common.logger.Logger;
 import dev.revere.alley.common.text.CC;
+import dev.revere.alley.core.config.ConfigService;
 import dev.revere.alley.core.locale.LocaleService;
 import dev.revere.alley.core.locale.internal.impl.VisualsLocaleImpl;
 import dev.revere.alley.core.locale.internal.impl.message.GameMessagesLocaleImpl;
@@ -55,6 +57,7 @@ import lombok.Setter;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.Sound;
+import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
@@ -187,7 +190,12 @@ public class DefaultMatch extends Match {
 
     @Override
     public void handleRoundEnd() {
-        if (this.deferToPrimaryThread(this::handleRoundEnd)) return;
+        this.handleFinalRoundEnd();
+    }
+
+    /** Completes the match when the caller has already decided there is no next round. */
+    public final void handleFinalRoundEnd() {
+        if (this.deferToPrimaryThread(this::handleFinalRoundEnd)) return;
 
         final boolean teamADead = this.getParticipantA().isAllEliminated() || this.getParticipantA().isAllDead();
         final GameParticipant<MatchGamePlayer> winner = teamADead ? this.getParticipantB() : this.getParticipantA();
@@ -216,7 +224,7 @@ public class DefaultMatch extends Match {
         if (this.matchRatingCalculated) return;
         this.matchRatingCalculated = true;
 
-        if (!this.isRanked() || !this.isAffectStatistics() || this.isTeamMatch()) return;
+        if (!this.supportsMatchRating()) return;
 
         if (this.getRatingEndReason() == MatchRatingEndReason.OTHER) {
             MatchGamePlayer losingPlayer = loser.getLeader();
@@ -480,14 +488,25 @@ public class DefaultMatch extends Match {
      */
     private void updateRankedStats(GameParticipant<MatchGamePlayer> winner, GameParticipant<MatchGamePlayer> loser) {
         OldEloResult result = this.getOldEloResult(winner, loser);
-        EloResult eloResult = this.getEloResult(result.getOldWinnerElo(), result.getOldLoserElo());
+        FileConfiguration config = this.plugin.getService(ConfigService.class).getSettingsConfig();
+        MatchRatingResult rating = this.getMatchRatingResult();
+        EloResult eloResult;
+        if (config.getBoolean("rating-elo.enabled", false) && rating != null && !this.isTeamMatch()) {
+            long combatHits = (long) rating.getStatsA().meleeHits() + rating.getStatsB().meleeHits()
+                    + rating.getStatsA().bowHits() + rating.getStatsB().bowHits();
+            eloResult = RatingEloCalculator.calculate(result.getOldWinnerElo(), result.getOldLoserElo(),
+                    rating.getRating(winner.getLeader().getUuid()), rating.getRating(loser.getLeader().getUuid()),
+                    combatHits, RatingEloCalculator.Settings.fromConfig(config));
+        } else {
+            eloResult = this.getEloResult(result.getOldWinnerElo(), result.getOldLoserElo());
+        }
 
         this.handleWinner(eloResult.getNewWinnerElo(), winner);
         this.handleLoser(eloResult.getNewLoserElo(), loser);
 
         this.sendEloResult(
-                winner.getLeader().getTeamPlayer().getName(),
-                loser.getLeader().getTeamPlayer().getName(),
+                winner.getLeader().getUsername(),
+                loser.getLeader().getUsername(),
                 result.getOldWinnerElo(),
                 result.getOldLoserElo(),
                 eloResult.getNewWinnerElo(),
@@ -614,13 +633,21 @@ public class DefaultMatch extends Match {
                     .replace("{old-loser-elo}", String.valueOf(oldEloLoser))
                     .replace("{new-winner-elo}", String.valueOf(newEloWinner))
                     .replace("{new-loser-elo}", String.valueOf(newEloLoser))
-                    .replace("{math-winner-elo}", String.valueOf(Math.abs(oldEloWinner - newEloWinner)))
-                    .replace("{math-loser-elo}", String.valueOf(Math.abs(oldEloLoser - newEloLoser)))
+                    .replace("{winner-elo-change}", this.formatEloChange(oldEloWinner, newEloWinner))
+                    .replace("{loser-elo-change}", this.formatEloChange(oldEloLoser, newEloLoser))
+                    .replace("{math-winner-elo}", String.valueOf(Math.abs((long) oldEloWinner - newEloWinner)))
+                    .replace("{math-loser-elo}", String.valueOf(Math.abs((long) oldEloLoser - newEloLoser)))
             );
 
             list.forEach(this::notifyParticipants);
         }
 
+    }
+
+    private String formatEloChange(int oldElo, int newElo) {
+        long change = (long) newElo - oldElo;
+        if (change > 0L) return CC.translate("&a+" + change);
+        return CC.translate(change < 0L ? "&c" + change : "&70");
     }
 
     /**
@@ -780,6 +807,10 @@ public class DefaultMatch extends Match {
         }
         loserProfile.getProfileData().incrementRankedLosses();
         loserProfile.getProfileData().updateElo(loserProfile);
+        int eloGain = (int) Math.max(0L, (long) elo - loser.getLeader().getElo());
+        if (eloGain > 0) {
+            this.plugin.getService(ChallengeService.class).recordProgress(loserProfile, ChallengeType.ELO, eloGain);
+        }
     }
 
     @Override
@@ -836,10 +867,12 @@ public class DefaultMatch extends Match {
 
     @Override
     public void handleRespawn(Player player) {
+        if (!this.canRespawn(player)) return;
         // Match deaths are synthetic, so the victim is normally alive here and this is
         // a no-op. The guard only rescues a genuine death from an unhandled path.
         if (player.isDead()) player.spigot().respawn();
         PlayerUtil.reset(player, false, true);
+        this.completeRespawn(player);
     }
 
     @Override
@@ -853,20 +886,27 @@ public class DefaultMatch extends Match {
 
     @Override
     public void handleDisconnect(Player player) {
-        if (!(this.getState() == MatchState.STARTING || this.getState() == MatchState.RUNNING)) {
-            return;
-        }
-
+        if (this.deferToPrimaryThread(() -> this.handleDisconnect(player))) return;
         Profile profile = this.plugin.getService(ProfileService.class).getProfile(player.getUniqueId());
-        this.sendMessage(profile.getFancyName() + " &fdisconnected.");
+        if (profile == null || profile.getMatch() != this) return;
+        boolean active = this.getState() == MatchState.STARTING || this.getState() == MatchState.RUNNING;
+        if (active) this.sendMessage(profile.getFancyName() + " &fdisconnected.");
 
         MatchGamePlayer gamePlayer = this.getFromAllGamePlayers(player);
         if (gamePlayer != null) {
-            if (this.isRanked()) gamePlayer.setRatingSnapshot(new Snapshot(player, false));
+            if (this.supportsMatchRating()) gamePlayer.setRatingSnapshot(new Snapshot(player, false));
             gamePlayer.setDisconnected(true);
             gamePlayer.setEliminated(true);
-            if (!gamePlayer.isDead()) {
+            if (active && !gamePlayer.isDead()) {
                 this.handleDeath(player, EntityDamageEvent.DamageCause.CUSTOM);
+            } else if (active) {
+                this.checkForConclusion(player, null);
+            } else if (this.getState() != MatchState.ENDING_MATCH && this.canEndMatch()) {
+                gamePlayer.setDead(true);
+                this.setRatingEndReason(MatchRatingEndReason.FORFEIT);
+                this.setState(MatchState.ENDING_MATCH);
+                this.handleFinalRoundEnd();
+                if (this.getRunnable() != null) this.getRunnable().setStage(4);
             }
         }
 

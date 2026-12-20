@@ -49,7 +49,7 @@ public class LegacyCombatService {
     private BukkitRunnable tickTask;
     private SweepAttackHandler sweepAttackHandler;
     private AttackSoundSuppressor attackSoundSuppressor;
-    private LegacyFishingHookPackets fishingHookPackets;
+    private LegacyProjectileSpawnPackets projectileSpawnPackets;
 
     // Unified hit delay — single tracker for all damage + knockback
     private final Map<UUID, Double> origAttackSpeed = new ConcurrentHashMap<>();
@@ -71,11 +71,11 @@ public class LegacyCombatService {
         sweepAttackHandler.enable();
         attackSoundSuppressor = new AttackSoundSuppressor(this);
         attackSoundSuppressor.enable();
-        fishingHookPackets = new LegacyFishingHookPackets(this);
-        fishingHookPackets.enable();
+        projectileSpawnPackets = new LegacyProjectileSpawnPackets(this);
+        projectileSpawnPackets.enable();
     }
     public void stop() {
-        if (fishingHookPackets != null) { fishingHookPackets.disable(); fishingHookPackets = null; }
+        if (projectileSpawnPackets != null) { projectileSpawnPackets.disable(); projectileSpawnPackets = null; }
         if (attackSoundSuppressor != null) { attackSoundSuppressor.disable(); attackSoundSuppressor = null; }
         if (sweepAttackHandler != null) { sweepAttackHandler.disable(); sweepAttackHandler = null; }
         if (tickTask != null) { tickTask.cancel(); tickTask = null; }
@@ -85,18 +85,25 @@ public class LegacyCombatService {
     }
 
     public void applyKit(Player player, Kit kit) {
-        if (plugin.getService(KnockbackManager.class).usesLegacyCombat(kit)) applySwordBlockKB(player);
+        if (plugin.getService(KnockbackManager.class).usesLegacyCombat(kit)) {
+            applySwordBlockKB(player);
+        } else {
+            removeSwordBlockKB(player);
+        }
         if (kit.isSettingEnabled(KitSettingOldFood.class)) applyOldFood(player);
+        else removeOldFood(player);
         if (kit.isSettingEnabled(KitSettingOldOffhand.class)) applyOldOffhand(player);
+        else removeOldOffhand(player);
         if (kit.isSettingEnabled(KitSettingOldEnchantments.class)) applyOldEnchants(player);
+        else removeOldEnchants(player);
     }
 
     public boolean isKitApplied(Player player, Kit kit) {
         UUID uniqueId = player.getUniqueId();
-        return (!plugin.getService(KnockbackManager.class).usesLegacyCombat(kit) || hasSwordBlockKB(uniqueId))
-                && (!kit.isSettingEnabled(KitSettingOldFood.class) || hasOldFood(uniqueId))
-                && (!kit.isSettingEnabled(KitSettingOldOffhand.class) || hasOldOffhand(uniqueId))
-                && (!kit.isSettingEnabled(KitSettingOldEnchantments.class) || hasOldEnchants(uniqueId));
+        return plugin.getService(KnockbackManager.class).usesLegacyCombat(kit) == hasSwordBlockKB(uniqueId)
+                && kit.isSettingEnabled(KitSettingOldFood.class) == hasOldFood(uniqueId)
+                && kit.isSettingEnabled(KitSettingOldOffhand.class) == hasOldOffhand(uniqueId)
+                && kit.isSettingEnabled(KitSettingOldEnchantments.class) == hasOldEnchants(uniqueId);
     }
 
     public void removeAll(Player player) {

@@ -300,11 +300,7 @@ public class ItemServiceImpl implements ItemService {
             return;
         }
 
-        if (item.getAmount() > 1) {
-            item.setAmount(item.getAmount() - 1);
-        } else {
-            player.getInventory().remove(item);
-        }
+        item.setAmount(Math.max(0, item.getAmount() - 1));
     }
 
     @Override

@@ -1,6 +1,7 @@
 package dev.revere.alley.feature.match.rating;
 
 import dev.revere.alley.feature.combat.CombatAttribution;
+import dev.revere.alley.core.config.ConfigService;
 import dev.revere.alley.feature.match.Match;
 import dev.revere.alley.feature.match.MatchState;
 import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
@@ -54,7 +55,15 @@ public final class MatchRatingDamageTracker {
             attackingPlayer.getData().incrementBowHits();
         }
 
-        if (!match.getPlugin().getService(KnockbackManager.class).wasInsideHurtResistanceWindow(victim)
+        boolean acceptedHit = !match.getPlugin().getService(KnockbackManager.class)
+                .wasInsideHurtResistanceWindow(victim);
+        if (acceptedHit && event instanceof EntityDamageByEntityEvent) {
+            double seconds = match.getPlugin().getService(ConfigService.class).getRatingConfig()
+                    .getDouble("match-rating.tracking.jump-reset-window-seconds", 0.5D);
+            double window = Double.isFinite(seconds) ? Math.max(0.0D, seconds) : 0.5D;
+            defendingPlayer.getData().recordJumpReset(System.nanoTime(), (long) (window * 1_000_000_000.0D));
+        }
+        if (acceptedHit
                 && event.isApplicable(EntityDamageEvent.DamageModifier.BLOCKING)
                 && event.getDamage(EntityDamageEvent.DamageModifier.BLOCKING) < 0.0D) {
             defendingPlayer.getData().incrementBlockedHits();

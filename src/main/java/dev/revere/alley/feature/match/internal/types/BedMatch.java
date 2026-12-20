@@ -99,6 +99,7 @@ public class BedMatch extends DefaultMatch {
 
     @Override
     public void handleRespawn(Player player) {
+        if (!this.canRespawn(player)) return;
         PlayerUtil.reset(player, true, true);
 
         Location spawnLocation = this.getParticipants().get(0).containsPlayer(player.getUniqueId()) ? this.getArena().getPos1() : this.getArena().getPos2();
@@ -106,6 +107,7 @@ public class BedMatch extends DefaultMatch {
 
         this.giveLoadout(player, this.getKit());
         this.applyColorKit(player);
+        this.completeRespawn(player);
     }
 
     /**

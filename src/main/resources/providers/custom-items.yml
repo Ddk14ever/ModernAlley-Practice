@@ -60,8 +60,8 @@ grappling-hook:
     - "&8右键抛出钩子。"
     - "&8再次右键收回并向钩子方向加速。"
   # Final speed = base-speed + hook-distance * distance-speed.
-  base-speed: 0.5
-  distance-speed: 1.0
-  max-speed: 3.0
-  min-distance: 4.0
+  base-speed: 0.4
+  distance-speed: 0.5
+  max-speed: 1.0
+  min-distance: 3.0
   max-lifetime-ticks: 200

@@ -582,6 +582,7 @@ public class HideAndSeekMatch extends DefaultMatch {
 
     @Override
     public void handleRespawn(Player player) {
+        if (!this.canRespawn(player)) return;
         // Match deaths are synthetic, so the victim is normally alive here and this is
         // a no-op. The guard only rescues a genuine death from an unhandled path.
         if (player.isDead()) player.spigot().respawn();
@@ -589,6 +590,7 @@ public class HideAndSeekMatch extends DefaultMatch {
         if (this.intermissionPhase || this.selectingRoles) {
             ListenerUtil.teleportAndClearSpawn(player, getIntermissionSpawn());
             giveIntermissionSword(player);
+            this.completeRespawn(player);
             return;
         }
         if (gameEndTask == null) ListenerUtil.teleportAndClearSpawn(player, getIntermissionSpawn());
@@ -598,12 +600,13 @@ public class HideAndSeekMatch extends DefaultMatch {
             player.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, Integer.MAX_VALUE, 9, false, false));
             player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, Integer.MAX_VALUE, 0, false, false));
         }
+        this.completeRespawn(player);
     }
 
     @Override
     public void handleDisconnect(Player player) {
         MatchGamePlayer gamePlayer = getFromAllGamePlayers(player);
-        if (gamePlayer == null || gamePlayer.isDead()) return;
+        if (gamePlayer == null || gamePlayer.isDisconnected()) return;
         // Mark dead before super call so DefaultMatch.handleDisconnect skips respawn logic
         gamePlayer.setDead(true);
         gamePlayer.setEliminated(true);

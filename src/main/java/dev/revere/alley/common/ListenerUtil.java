@@ -140,6 +140,26 @@ public class ListenerUtil {
         return interactiveBlocks.contains(material);
     }
 
+    /** Blocks with a usable interface or a right-click action, excluding decorative blocks. */
+    public boolean isFunctionalBlock(Material material) {
+        String name = material.name();
+        if (isInteractiveBlock(material) || name.endsWith("_DOOR") || name.endsWith("_TRAPDOOR")
+                || name.endsWith("_FENCE_GATE") || name.endsWith("_BUTTON")
+                || name.endsWith("_CHEST") || name.endsWith("_SHULKER_BOX") || name.endsWith("_BED")) {
+            return true;
+        }
+        return switch (material) {
+            case CRAFTING_TABLE, ENCHANTING_TABLE, ANVIL, CHIPPED_ANVIL, DAMAGED_ANVIL,
+                 FURNACE, BLAST_FURNACE, SMOKER, BREWING_STAND, BEACON, BARREL,
+                 DISPENSER, DROPPER, SHULKER_BOX, CRAFTER, LOOM, CARTOGRAPHY_TABLE,
+                 GRINDSTONE, SMITHING_TABLE, STONECUTTER, LECTERN, JUKEBOX, NOTE_BLOCK,
+                 LEVER, BELL, DAYLIGHT_DETECTOR, REPEATER, COMPARATOR,
+                 CHISELED_BOOKSHELF, DECORATED_POT, COMPOSTER, RESPAWN_ANCHOR,
+                 CAKE, FLOWER_POT -> true;
+            default -> false;
+        };
+    }
+
     /**
      * List of door and gate materials.
      * 门和栅栏门材质列表。

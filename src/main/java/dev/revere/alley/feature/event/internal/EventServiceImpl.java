@@ -13,6 +13,7 @@ import dev.revere.alley.feature.arena.Arena;
 import dev.revere.alley.feature.arena.ArenaService;
 import dev.revere.alley.feature.arena.internal.types.StandAloneArena;
 import dev.revere.alley.feature.coin.CoinRewardService;
+import dev.revere.alley.feature.event.EventArenaSelection;
 import dev.revere.alley.feature.event.EventMode;
 import dev.revere.alley.feature.event.EventService;
 import dev.revere.alley.feature.event.EventState;
@@ -23,6 +24,7 @@ import dev.revere.alley.feature.event.skywars.SkyWarsMatch;
 import dev.revere.alley.feature.hotbar.HotbarService;
 import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.feature.kit.KitService;
+import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingUseFunctionalBlocks;
 import dev.revere.alley.feature.kit.setting.types.mode.KitSettingSumo;
 import dev.revere.alley.feature.match.Match;
 import dev.revere.alley.feature.match.MatchService;
@@ -88,7 +90,7 @@ public class EventServiceImpl implements EventService {
     }
 
     @Override
-    public HostedEvent hostEvent(Player host, EventType type, EventMode mode, Kit kit) {
+    public HostedEvent hostEvent(Player host, EventType type, EventMode mode, Kit kit, Arena selectedArena) {
         if (host == null || type == null || mode == null || kit == null || !kit.isEnabled()) {
             return null;
         }
@@ -102,16 +104,32 @@ public class EventServiceImpl implements EventService {
             host.sendMessage(CC.translate("&cSumo events require a kit with the Sumo setting enabled."));
             return null;
         }
+        // Resolve the current arena after a possible manager reload while the menu was open.
+        Arena arena = selectedArena == null ? null : this.arenaService.getArenaByName(selectedArena.getName());
+        String unavailable = EventArenaSelection.getUnavailableReason(type, kit, arena);
+        if (unavailable != null) {
+            host.sendMessage(CC.translate("&c" + unavailable));
+            return null;
+        }
         Kit skyWarsResourceKit = null;
+        Kit skyWarsPremiumResourceKit = null;
         if (type == EventType.SKYWARS) {
             skyWarsResourceKit = this.kitService.getKit(kit.getSkyWarsResourceKit());
+            skyWarsPremiumResourceKit = this.kitService.getKit(kit.getSkyWarsPremiumResourceKit());
             if (!SkyWarsLoot.isUsableResourceKit(skyWarsResourceKit)) {
-                host.sendMessage(CC.translate("&cSkyWars requires a selected resource kit with at least 7 non-air items."));
+                host.sendMessage(CC.translate("&cSelect a Normal Chest resource kit with at least 7 non-air items."));
                 return null;
             }
-            if (!this.arenaService.hasSkyWarsArena(kit)) {
-                host.sendMessage(CC.translate("&cSkyWars requires an enabled dedicated arena with this kit, "
-                        + "at least one chest, and at least 4 spawns."));
+            if (!SkyWarsLoot.isUsableResourceKit(skyWarsPremiumResourceKit)) {
+                host.sendMessage(CC.translate("&cSelect a Premium Chest resource kit with at least 7 non-air items."));
+                return null;
+            }
+            if (!kit.isSettingEnabled(KitSettingUseFunctionalBlocks.class)) {
+                host.sendMessage(CC.translate("&cEnable UseFunctionalBlocks on the SkyWars event Kit so players can open chests."));
+                return null;
+            }
+            if (SkyWarsLoot.countChests(arena) == 0) {
+                host.sendMessage(CC.translate("&cThe selected SkyWars arena must contain at least one chest."));
                 return null;
             }
         }
@@ -128,10 +146,10 @@ public class EventServiceImpl implements EventService {
 
         int maxPlayers = Math.max(2, this.configService.getSettingsConfig().getInt("events.max-players", 32));
         HostedEvent event = new HostedEvent(this.numericIds.getAndIncrement(), host, type, mode, kit,
-                skyWarsResourceKit, maxPlayers);
+                arena, skyWarsResourceKit, skyWarsPremiumResourceKit, maxPlayers);
         this.events.add(event);
         host.sendMessage(CC.translate("&aQueued a &6" + event.getDisplayName() + " &aevent with the &6"
-                + kit.getDisplayName() + " &akit."));
+                + kit.getDisplayName() + " &akit on &6" + arena.getName() + "&a."));
         activateNextEvent();
         return event;
     }
@@ -240,6 +258,10 @@ public class EventServiceImpl implements EventService {
         }
 
         if (!event.getActiveMatches().isEmpty()) return;
+        if (!event.getPendingRoundPlayers().isEmpty()) {
+            Bukkit.getScheduler().runTaskLater(this.plugin, () -> startBracketMatches(event), 60L);
+            return;
+        }
 
         event.getRemainingPlayers().clear();
         event.getRemainingPlayers().addAll(event.getRoundWinners());
@@ -384,18 +406,31 @@ public class EventServiceImpl implements EventService {
         Bukkit.broadcastMessage(CC.translate("&6" + event.getDisplayName() + " &fround &6" + event.getRound()
                 + " &fis starting. &7(" + event.getRemainingPlayers().size() + " players left)"));
 
-        for (int index = 0; index < players.size(); index += 2) {
-            Player first = Bukkit.getPlayer(players.get(index));
-            Player second = Bukkit.getPlayer(players.get(index + 1));
+        event.getPendingRoundPlayers().clear();
+        event.getPendingRoundPlayers().addAll(players);
+        startBracketMatches(event);
+    }
+
+    private void startBracketMatches(HostedEvent event) {
+        if (event.getState() != EventState.RUNNING || !event.getActiveMatches().isEmpty()) return;
+
+        Arena original = this.arenaService.getArenaByName(event.getArenaName());
+        boolean parallelDuels = original instanceof StandAloneArena;
+        List<UUID> pending = event.getPendingRoundPlayers();
+        while (pending.size() >= 2) {
+            UUID firstUuid = pending.remove(0);
+            UUID secondUuid = pending.remove(0);
+            Player first = event.getRemainingPlayers().contains(firstUuid) ? Bukkit.getPlayer(firstUuid) : null;
+            Player second = event.getRemainingPlayers().contains(secondUuid) ? Bukkit.getPlayer(secondUuid) : null;
             if (first == null || second == null) {
                 if (first != null) event.getRoundWinners().add(first.getUniqueId());
                 if (second != null) event.getRoundWinners().add(second.getUniqueId());
                 continue;
             }
 
-            Arena arena = this.arenaService.getRandomArena(event.getKit());
+            Arena arena = createEventArena(event);
             if (arena == null) {
-                endEvent(event, null, "No compatible arena for " + event.getKit().getName());
+                endEvent(event, null, "The selected arena is no longer available: " + event.getArenaName());
                 return;
             }
 
@@ -407,7 +442,12 @@ public class EventServiceImpl implements EventService {
             if (match != null) {
                 event.getActiveMatches().add(match);
                 this.matchOwners.put(match, event);
+            } else {
+                discardTemporaryArena(arena);
+                endEvent(event, null, "Failed to create event match");
+                return;
             }
+            if (!parallelDuels) return;
         }
 
         if (event.getActiveMatches().isEmpty()) {
@@ -423,9 +463,9 @@ public class EventServiceImpl implements EventService {
             return;
         }
 
-        Arena arena = this.arenaService.getRandomArena(event.getKit());
+        Arena arena = createEventArena(event);
         if (arena == null) {
-            endEvent(event, null, "No compatible arena for " + event.getKit().getName());
+            endEvent(event, null, "The selected arena is no longer available: " + event.getArenaName());
             return;
         }
 
@@ -439,6 +479,7 @@ public class EventServiceImpl implements EventService {
         Player first = Bukkit.getPlayer(event.getRemainingPlayers().get(0));
         Match match = first == null ? null : this.profileService.getProfile(first.getUniqueId()).getMatch();
         if (match == null) {
+            discardTemporaryArena(arena);
             endEvent(event, null, "Failed to create event match");
             return;
         }
@@ -447,14 +488,21 @@ public class EventServiceImpl implements EventService {
     }
 
     private void startSkyWars(HostedEvent event) {
-        Arena arena = this.arenaService.getRandomSkyWarsArena(event.getKit());
-        if (arena == null) {
-            endEvent(event, null, "No dedicated SkyWars arena for " + event.getKit().getName());
+        Arena original = this.arenaService.getArenaByName(event.getArenaName());
+        if (EventArenaSelection.getUnavailableReason(event.getType(), event.getKit(), original) != null
+                || SkyWarsLoot.countChests(original) == 0) {
+            endEvent(event, null, "The selected SkyWars arena is unavailable or has no chests");
             return;
         }
-        if (SkyWarsLoot.countChests(arena) == 0) {
-            discardTemporaryArena(arena);
-            endEvent(event, null, "The selected SkyWars arena has no chests");
+        if (!SkyWarsLoot.isUsableResourceKit(event.getSkyWarsResourceKit())
+                || !SkyWarsLoot.isUsableResourceKit(event.getSkyWarsPremiumResourceKit())
+                || !event.getKit().isSettingEnabled(KitSettingUseFunctionalBlocks.class)) {
+            endEvent(event, null, "SkyWars requires two valid resource kits and UseFunctionalBlocks enabled");
+            return;
+        }
+        Arena arena = createEventArena(event);
+        if (arena == null) {
+            endEvent(event, null, "The selected SkyWars arena is no longer available: " + event.getArenaName());
             return;
         }
 
@@ -470,7 +518,7 @@ public class EventServiceImpl implements EventService {
         }
 
         SkyWarsMatch match = this.matchService.createAndStartSkyWarsMatch(
-                event.getKit(), arena, participants, event.getSkyWarsResourceKit());
+                event.getKit(), arena, participants, event.getSkyWarsResourceKit(), event.getSkyWarsPremiumResourceKit());
         if (match == null) {
             discardTemporaryArena(arena);
             endEvent(event, null, "Failed to create SkyWars match");
@@ -479,6 +527,12 @@ public class EventServiceImpl implements EventService {
 
         event.getActiveMatches().add(match);
         this.matchOwners.put(match, event);
+    }
+
+    private Arena createEventArena(HostedEvent event) {
+        Arena original = this.arenaService.getArenaByName(event.getArenaName());
+        if (EventArenaSelection.getUnavailableReason(event.getType(), event.getKit(), original) != null) return null;
+        return this.arenaService.selectArenaWithPotentialTemporaryCopy(original);
     }
 
     private void discardTemporaryArena(Arena arena) {
@@ -533,6 +587,7 @@ public class EventServiceImpl implements EventService {
         }
         event.getParticipants().clear();
         event.getRemainingPlayers().clear();
+        event.getPendingRoundPlayers().clear();
         event.getRoundWinners().clear();
         event.getActiveMatches().clear();
         this.events.remove(event);

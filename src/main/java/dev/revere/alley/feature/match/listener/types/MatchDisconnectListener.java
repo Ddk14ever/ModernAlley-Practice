@@ -2,12 +2,10 @@ package dev.revere.alley.feature.match.listener.types;
 
 import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.feature.match.Match;
-import dev.revere.alley.feature.match.MatchState;
 import dev.revere.alley.feature.match.utility.MatchResultFlight;
 import dev.revere.alley.core.profile.ProfileService;
 import dev.revere.alley.core.profile.Profile;
 import dev.revere.alley.core.profile.enums.ProfileState;
-import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -26,40 +24,24 @@ public class MatchDisconnectListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH)
     private void onPlayerQuit(PlayerQuitEvent event) {
-        Player player = event.getPlayer();
-        MatchResultFlight.clear(player);
-        ProfileService profileService = AlleyPlugin.getInstance().getService(ProfileService.class);
-        Profile profile = profileService.getProfile(player.getUniqueId());
-
-        if (profile.getState() == ProfileState.PLAYING || profile.getState() == ProfileState.SPECTATING) {
-            Match match = profile.getMatch();
-            if (match.getSpectators().contains(player.getUniqueId())) {
-                match.removeSpectator(player, true);
-            }
-
-            if (match.getGamePlayer(player) == null) {
-                return;
-            }
-
-            if (match.getState() == MatchState.STARTING || match.getState() == MatchState.RUNNING) {
-                match.handleDisconnect(player);
-            }
-        }
+        this.handleDisconnect(event.getPlayer());
     }
 
-    @EventHandler(priority = EventPriority.HIGH)
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     private void onPlayerKick(PlayerKickEvent event) {
-        Player player = event.getPlayer();
+        this.handleDisconnect(event.getPlayer());
+    }
+
+    private void handleDisconnect(Player player) {
         MatchResultFlight.clear(player);
         ProfileService profileService = AlleyPlugin.getInstance().getService(ProfileService.class);
-        Profile profile = profileService.getProfile(player.getUniqueId());
+        Profile profile = profileService.getProfiles().get(player.getUniqueId());
+        if (profile == null || (profile.getState() != ProfileState.PLAYING
+                && profile.getState() != ProfileState.SPECTATING)) return;
 
-        if (profile.getState() == ProfileState.PLAYING) {
-            Match match = profile.getMatch();
-
-            if (match.getState() == MatchState.STARTING || match.getState() == MatchState.RUNNING) {
-                match.handleDisconnect(player);
-            }
-        }
+        Match match = profile.getMatch();
+        if (match == null) return;
+        if (match.getFromAllGamePlayers(player) != null) match.handleDisconnect(player);
+        else if (match.getSpectators().contains(player.getUniqueId())) match.removeSpectator(player, true);
     }
 }

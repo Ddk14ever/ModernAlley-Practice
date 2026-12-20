@@ -105,7 +105,7 @@ public class AssembleAdapterImpl implements AssembleAdapter {
                     test.add("1234567890123456789012345678901234567890");
                     test.add("&c12345678901234&lBOLD continuation");
                 }
-                if ("unicode".equalsIgnoreCase(diagnostic)) test.add("中文 ᴘʀᴀᴄᴛɪᴄᴇ │ ❤");
+                if ("unicode".equalsIgnoreCase(diagnostic)) test.add("ᴘʀᴀᴄᴛɪᴄᴇ │ ❤");
                 return test;
             }
 
@@ -145,8 +145,7 @@ public class AssembleAdapterImpl implements AssembleAdapter {
             List<String> footer = this.configService.getScoreboardConfig().getStringList("scoreboard.footer-addition");
             footer.forEach(line -> lines.add(CC.translate(line)));
 
-            if (profile.getState() == ProfileState.TOURNAMENT_LOBBY
-                    || profile.getState() == ProfileState.PLAYING_EVENT) {
+            if (profile.getState() == ProfileState.TOURNAMENT_LOBBY) {
                 lines.add(CC.translate("&e&lClick Join"));
             }
 

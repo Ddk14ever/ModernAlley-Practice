@@ -39,7 +39,7 @@ public class AcceptCommand extends BaseCommand {
         }
 
         DuelRequestService duelRequestService = this.plugin.getService(DuelRequestService.class);
-        DuelRequest duelRequest = duelRequestService.getDuelRequest(player, target);
+        DuelRequest duelRequest = duelRequestService.getOutgoingDuelRequest(target, player);
         if (duelRequest == null || !duelRequest.getTarget().equals(player)) {
             player.sendMessage(this.getString(GlobalMessagesLocaleImpl.ERROR_DUEL_REQUESTS_INVALID_FROM_PLAYER));
             return;

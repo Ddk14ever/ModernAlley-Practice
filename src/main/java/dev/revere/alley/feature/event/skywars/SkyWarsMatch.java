@@ -26,20 +26,22 @@ public class SkyWarsMatch extends FFAMatch {
     public static final int PROTECTION_SECONDS = 10;
 
     private final Kit resourceKit;
+    private final Kit premiumResourceKit;
     private final Map<UUID, Location> assignedSpawns = new HashMap<>();
     private boolean openingProtectionPending = true;
     private long protectionEndsAt;
 
     public SkyWarsMatch(Queue queue, Kit kit, Arena arena,
-                         List<GameParticipant<MatchGamePlayer>> participants, Kit resourceKit) {
+                        List<GameParticipant<MatchGamePlayer>> participants, Kit resourceKit, Kit premiumResourceKit) {
         super(queue, kit, arena, participants);
         this.resourceKit = resourceKit;
+        this.premiumResourceKit = premiumResourceKit;
     }
 
     @Override
     public void startMatch() {
         this.assignSpawns();
-        SkyWarsLoot.populateAllChests(this.getArena(), this.resourceKit);
+        SkyWarsLoot.populateAllChests(this.getArena(), this.resourceKit, this.premiumResourceKit);
         super.startMatch();
     }
 

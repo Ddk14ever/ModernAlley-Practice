@@ -22,6 +22,7 @@ import net.md_5.bungee.api.chat.*;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -29,7 +30,10 @@ import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * @author Emmy
@@ -39,6 +43,8 @@ import java.util.UUID;
  */
 @UtilityClass
 public class MatchUtility {
+    private static final Pattern MATCH_RESULT_PLAYER_PLACEHOLDER =
+            Pattern.compile("\\{(winner|loser)(-rating(?:-display)?)?}");
     private final AlleyPlugin plugin = AlleyPlugin.getInstance();
 
     /**
@@ -111,73 +117,59 @@ public class MatchUtility {
         String winnerHover = localeService.getString(GameMessagesLocaleImpl.MATCH_ENDED_MATCH_RESULT_REGULAR_WINNER_HOVER).replace("{winner}", winnerName);
         String loserCommand = localeService.getString(GameMessagesLocaleImpl.MATCH_ENDED_MATCH_RESULT_REGULAR_LOSER_COMMAND).replace("{loser}", String.valueOf(loserUuid));
         String loserHover = localeService.getString(GameMessagesLocaleImpl.MATCH_ENDED_MATCH_RESULT_REGULAR_LOSER_HOVER).replace("{loser}", loserName);
+        MatchRatingResult rating = match.getMatchRatingResult();
+        FileConfiguration ratingConfig = AlleyPlugin.getInstance().getService(ConfigService.class).getRatingConfig();
+        boolean showRating = rating != null && ratingConfig.getBoolean("match-rating.display.enabled", true);
+        String winnerRating = showRating ? String.format(Locale.US, "%.2f", rating.getRating(winnerUuid)) : "N/A";
+        String loserRating = showRating ? String.format(Locale.US, "%.2f", rating.getRating(loserUuid)) : "N/A";
+        String ratingSuffix = ratingConfig.getString("match-rating.display.result-suffix",
+                " &f&l( {rating-color}&l{rating} Rating &f&l)");
+        String winnerRatingDisplay = showRating
+                ? formatMatchRatingSuffix(ratingSuffix, winnerRating, rating.getRating(winnerUuid)) : "";
+        String loserRatingDisplay = showRating
+                ? formatMatchRatingSuffix(ratingSuffix, loserRating, rating.getRating(loserUuid)) : "";
 
         for (String line : format) {
-            if (line.contains("{winner}") && line.contains("{loser}")) {
-                String[] parts = line.split("\\{winner}", 2);
-
-                if (parts.length > 1) {
-                    String[] loserParts = parts[1].split("\\{loser}", 2);
-
-                    TextComponent winnerComponent = new TextComponent(CC.translate(winnerName));
-                    winnerComponent.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, winnerCommand));
-                    winnerComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder(CC.translate(winnerHover)).create()));
-
-                    TextComponent loserComponent = new TextComponent(CC.translate(loserName));
-                    loserComponent.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, loserCommand));
-                    loserComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder(CC.translate(loserHover)).create()));
-
-                    sendCombinedSpigotMessage(match,
-                            new TextComponent(CC.translate(parts[0])),
-                            winnerComponent,
-                            new TextComponent(CC.translate(loserParts[0])),
-                            loserComponent,
-                            new TextComponent(loserParts.length > 1 ? CC.translate(loserParts[1]) : "")
-                    );
-                }
-            } else if (line.contains("{winner}")) {
-                String[] parts = line.split("\\{winner}", 2);
-
-                TextComponent winnerComponent = new TextComponent(CC.translate(winnerName));
-                winnerComponent.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, winnerCommand));
-                winnerComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder(CC.translate(winnerHover)).create()));
-
-                sendCombinedSpigotMessage(match,
-                        new TextComponent(CC.translate(parts[0])),
-                        winnerComponent,
-                        new TextComponent(parts.length > 1 ? CC.translate(parts[1]) : "")
-                );
-            } else if (line.contains("{loser}")) {
-                String[] parts = line.split("\\{loser}", 2);
-
-                TextComponent loserComponent = new TextComponent(CC.translate(loserName));
-                loserComponent.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, loserCommand));
-                loserComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder(CC.translate(loserHover)).create()));
-
-                sendCombinedSpigotMessage(match,
-                        new TextComponent(CC.translate(parts[0])),
-                        loserComponent,
-                        new TextComponent(parts.length > 1 ? CC.translate(parts[1]) : "")
-                );
-            } else {
+            Matcher placeholder = MATCH_RESULT_PLAYER_PLACEHOLDER.matcher(line);
+            if (!placeholder.find()) {
                 match.sendMessage(CC.translate(line));
+                continue;
             }
+
+            List<BaseComponent> components = new ArrayList<>();
+            int cursor = 0;
+            do {
+                if (cursor < placeholder.start()) {
+                    components.add(new TextComponent(CC.translate(line.substring(cursor, placeholder.start()))));
+                }
+
+                boolean winner = "winner".equals(placeholder.group(1));
+                String label = switch (placeholder.group(2)) {
+                    case "-rating-display" -> winner ? winnerRatingDisplay : loserRatingDisplay;
+                    case "-rating" -> winner ? winnerRating : loserRating;
+                    case null, default -> winner ? winnerName : loserName;
+                };
+                if (!label.isEmpty()) {
+                    components.add(ClickableUtil.createComponent(label,
+                            winner ? winnerCommand : loserCommand,
+                            winner ? winnerHover : loserHover));
+                }
+                cursor = placeholder.end();
+            } while (placeholder.find());
+
+            components.add(new TextComponent(CC.translate(line.substring(cursor))));
+            sendCombinedSpigotMessage(match, components.toArray(BaseComponent[]::new));
         }
+    }
 
-        MatchRatingResult rating = match.getMatchRatingResult();
-        if (rating == null) return;
-
-        org.bukkit.configuration.file.FileConfiguration ratingConfig = AlleyPlugin.getInstance()
-                .getService(ConfigService.class).getRatingConfig();
-        if (!ratingConfig.getBoolean("match-rating.display.enabled", true)) return;
-
-        String ratingFormat = ratingConfig.getString("match-rating.display.format",
-                "&6Rating: &f{winner} &e{winner-rating} &7| &f{loser} &e{loser-rating}");
-        match.sendMessage(CC.translate(ratingFormat
-                .replace("{winner}", winnerName)
-                .replace("{loser}", loserName)
-                .replace("{winner-rating}", String.format(java.util.Locale.US, "%.2f", rating.getRating(winnerUuid)))
-                .replace("{loser-rating}", String.format(java.util.Locale.US, "%.2f", rating.getRating(loserUuid)))));
+    private String formatMatchRatingSuffix(String format, String formattedRating, double rating) {
+        String color = "&f";
+        if (rating > 1.05D) {
+            color = "&a";
+        } else if (rating < 0.95D) {
+            color = "&c";
+        }
+        return format.replace("{rating-color}", color).replace("{rating}", formattedRating);
     }
 
     /**
@@ -200,12 +192,7 @@ public class MatchUtility {
 
         for (MatchGamePlayer player : winnerParticipant.getAllPlayers()) {
             String playerName = player.getUsername();
-
-            TextComponent playerComponent = new TextComponent(CC.translate("&7- &f" + playerName));
-            playerComponent.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/inventory " + playerName));
-            playerComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
-                    new ComponentBuilder(CC.translate("&eClick to view " + playerName + "'s inventory")).create()));
-
+            TextComponent playerComponent = createMatchResultPlayerComponent(match, player, "&7- &f");
             sendCombinedSpigotMessage(match, playerComponent);
         }
 
@@ -214,16 +201,31 @@ public class MatchUtility {
 
         for (MatchGamePlayer player : loserParticipant.getAllPlayers()) {
             String playerName = player.getUsername();
-
-            TextComponent playerComponent = new TextComponent(CC.translate("&7- &f" + playerName));
-            playerComponent.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/inventory " + playerName));
-            playerComponent.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
-                    new ComponentBuilder(CC.translate("&eClick to view " + playerName + "'s inventory")).create()));
-
+            TextComponent playerComponent = createMatchResultPlayerComponent(match, player, "&7- &f");
             sendCombinedSpigotMessage(match, playerComponent);
         }
 
         match.sendMessage(CC.translate(""));
+    }
+
+    private static TextComponent createMatchResultPlayerComponent(Match match, MatchGamePlayer player, String prefix) {
+        String playerName = player.getUsername();
+        String display = prefix + playerName;
+        MatchRatingResult rating = match.getMatchRatingResult();
+        FileConfiguration config = AlleyPlugin.getInstance().getService(ConfigService.class).getRatingConfig();
+        if (rating != null && config.getBoolean("match-rating.display.enabled", true)) {
+            double value = rating.getRating(player.getUuid());
+            String color = value > 1.05D ? "&a" : value < 0.95D ? "&c" : "&f";
+            String suffix = config.getString("match-rating.display.result-suffix",
+                    " &f&l( {rating-color}&l{rating} Rating &f&l)");
+            display += suffix.replace("{rating-color}", color)
+                    .replace("{rating}", String.format(Locale.US, "%.2f", value));
+        }
+        TextComponent component = new TextComponent(CC.translate(display));
+        component.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/inventory " + playerName));
+        component.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                new ComponentBuilder(CC.translate("&eClick to view " + playerName + "'s inventory")).create()));
+        return component;
     }
 
     /**

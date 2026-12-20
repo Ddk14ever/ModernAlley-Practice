@@ -30,7 +30,9 @@ public class LeaveMatchCommand extends BaseCommand {
         ProfileService profileService = this.plugin.getService(ProfileService.class);
         Profile profile = profileService.getProfile(player.getUniqueId());
 
-        if (profile.getState() != ProfileState.PLAYING) {
+        if (profile == null || profile.getMatch() == null
+                || (profile.getState() != ProfileState.PLAYING && profile.getState() != ProfileState.SPECTATING)
+                || profile.getMatch().getFromAllGamePlayers(player) == null) {
             player.sendMessage(this.getString(GlobalMessagesLocaleImpl.ERROR_YOU_NOT_PLAYING_MATCH));
             return;
         }

@@ -4,7 +4,6 @@ import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.common.item.ItemBuilder;
 import dev.revere.alley.common.text.CC;
 import dev.revere.alley.feature.event.EventMode;
-import dev.revere.alley.feature.event.EventService;
 import dev.revere.alley.feature.event.EventType;
 import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.feature.kit.KitService;
@@ -72,7 +71,7 @@ public class EventHostKitMenu extends PaginatedMenu {
                             "&fMode: &6" + this.mode.getDisplayName(),
                             "&fKit: &6" + this.kit.getDisplayName(),
                             "",
-                            "&aClick to queue this event.",
+                            "&aClick to select an arena.",
                             CC.MENU_BAR
                     )
                     .hideMeta()
@@ -82,13 +81,8 @@ public class EventHostKitMenu extends PaginatedMenu {
         @Override
         public void clicked(Player player, ClickType clickType) {
             if (clickType != ClickType.LEFT) return;
-            player.closeInventory();
-            EventService service = AlleyPlugin.getInstance().getService(EventService.class);
-            if (service.hostEvent(player, this.type, this.mode, this.kit) != null) {
-                playSuccess(player);
-            } else {
-                playFail(player);
-            }
+            new EventHostArenaMenu(this.type, this.mode, this.kit).openMenu(player);
+            this.playNeutral(player);
         }
     }
 }

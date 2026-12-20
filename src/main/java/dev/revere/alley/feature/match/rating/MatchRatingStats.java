@@ -27,8 +27,23 @@ public record MatchRatingStats(
         int thrownPotions,
         int resolvedPotions,
         int bowHits,
-        int bowShots
+        int bowShots,
+        int criticalHits,
+        int jumpResets,
+        int aimSuccesses,
+        int aimAttempts
 ) {
+    /** Older callers and stored inputs predate the additional mechanics counters. */
+    public MatchRatingStats(double damageDealt, int meleeHits, int blockedHits,
+                            double finalHealth, double finalAbsorption, int healingPotionsRemaining,
+                            int goldenApplesRemaining, int kills, int deaths, int longestCombo,
+                            int wTapSuccesses, int wTapAttempts, int missedPotions, int thrownPotions,
+                            int resolvedPotions, int bowHits, int bowShots) {
+        this(damageDealt, meleeHits, blockedHits, finalHealth, finalAbsorption, healingPotionsRemaining,
+                goldenApplesRemaining, kills, deaths, longestCombo, wTapSuccesses, wTapAttempts,
+                missedPotions, thrownPotions, resolvedPotions, bowHits, bowShots, 0, 0, 0, 0);
+    }
+
     public static MatchRatingStats capture(MatchGamePlayerData data, Snapshot snapshot) {
         return new MatchRatingStats(data.getDamageDealt(), data.getHits(), data.getBlockedHits(),
                 snapshot.getHealth(), snapshot.getHealth() > 0.0D ? snapshot.getAbsorption() : 0.0D,
@@ -37,7 +52,8 @@ public record MatchRatingStats(
                 data.getKills(), data.getDeaths(), data.getLongestCombo(),
                 data.getWTapSuccesses(), data.getWTapAttempts(), data.getHealingPotionsMissed(),
                 data.getHealingPotionsThrown(), data.getHealingPotionsResolved(),
-                data.getBowHits(), data.getBowShots());
+                data.getBowHits(), data.getBowShots(), data.getCriticalHits(), data.getJumpResets(),
+                data.getAimSuccesses(), data.getAimAttempts());
     }
 
     public static boolean isInstantHealingPotion(ItemStack item) {

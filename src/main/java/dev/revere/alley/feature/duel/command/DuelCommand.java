@@ -44,7 +44,7 @@ public class DuelCommand extends BaseCommand {
         }
 
         DuelRequestService duelRequestService = this.plugin.getService(DuelRequestService.class);
-        if (duelRequestService.getDuelRequest(player, target) != null) {
+        if (duelRequestService.getOutgoingDuelRequest(player, target) != null) {
             player.sendMessage(this.getString(GlobalMessagesLocaleImpl.ERROR_DUEL_REQUESTS_ALREADY_PENDING));
             return;
         }

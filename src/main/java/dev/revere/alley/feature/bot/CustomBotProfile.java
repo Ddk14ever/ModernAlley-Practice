@@ -3,6 +3,7 @@ package dev.revere.alley.feature.bot;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 /** Player-owned Bot Duel configuration persisted inside ProfileData. */
@@ -42,5 +43,16 @@ public final class CustomBotProfile {
 
     public static boolean isValidName(String name) {
         return name != null && VALID_NAME.matcher(name).matches();
+    }
+
+    public static boolean isValidSkinIdentifier(String identifier) {
+        if (isValidName(identifier)) return true;
+        if (identifier == null) return false;
+        try {
+            UUID.fromString(identifier);
+            return true;
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
     }
 }

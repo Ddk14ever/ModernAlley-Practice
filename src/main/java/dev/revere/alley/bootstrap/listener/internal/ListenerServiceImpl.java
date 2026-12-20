@@ -27,6 +27,7 @@ import dev.revere.alley.feature.kit.setting.listener.KitSettingSwimmingListener;
 import dev.revere.alley.feature.match.listener.MatchListener;
 import dev.revere.alley.feature.match.listener.types.*;
 import dev.revere.alley.feature.match.snapshot.listener.SnapshotListener;
+import dev.revere.alley.feature.match.rating.MatchRatingListener;
 import dev.revere.alley.feature.party.listener.PartyListener;
 import dev.revere.alley.bootstrap.AlleyContext;
 import dev.revere.alley.bootstrap.annotation.Service;
@@ -67,6 +68,7 @@ public class ListenerServiceImpl implements ListenerService {
                 new CoreChatListener(),
                 new LayoutListener(),
                 new SnapshotListener(),
+                new MatchRatingListener(plugin),
                 new CraftingListener(),
 
                 new ItemListener(),

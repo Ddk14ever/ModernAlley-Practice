@@ -15,10 +15,10 @@ import lombok.Setter;
 @Setter
 public class MatchGamePlayerData {
     /**
-     * Max milliseconds between releasing W (sprint-stop) and landing a melee hit for it to
+     * Maximum time between a sprint stop and landing a melee hit for it to
      * still count as a W-tap attempt. W-taps are executed a tick or two before the hit.
      */
-    private static final long WTAP_WINDOW_MS = 350L;
+    private static final long WTAP_WINDOW_NANOS = 350_000_000L;
 
     private int lives;
     private int score;
@@ -34,6 +34,13 @@ public class MatchGamePlayerData {
     private int bowShots;
     private int bowHits;
     private double damageDealt;
+    private int jumpResets;
+    private int aimSuccesses;
+    private int aimAttempts;
+    private long jumpStartedNanos;
+    private boolean jumpPending;
+    private long lastAimAttackNanos;
+    private int pendingAimSwings;
 
     private int missedPotions;
     private int thrownPotions;
@@ -43,7 +50,9 @@ public class MatchGamePlayerData {
 
     private int wTapAttempts;
     private int wTapSuccesses;
-    private long lastSprintStopMillis;
+    private long lastSprintStopNanos;
+    private boolean wTapPending;
+    private boolean sprintRestarted;
 
     /** Amount of health naturally regenerated during the match (RegainReason.REGEN). */
     private double regen;
@@ -70,27 +79,31 @@ public class MatchGamePlayerData {
 
     /**
      * Records a sprint-toggle event (PlayerToggleSprintEvent).
-     * When the player stops sprinting (releases W) we timestamp it — the start of a potential
-     * W-tap. Called with the resulting sprint state, so {@code false} means "just stopped sprinting".
+     * A sprint stop opens a potential W-tap cycle. A subsequent sprint start completes it.
      */
     public void onSprintToggle(boolean sprintingNow) {
         if (!sprintingNow) {
-            this.lastSprintStopMillis = System.currentTimeMillis();
+            this.lastSprintStopNanos = System.nanoTime();
+            this.wTapPending = true;
+            this.sprintRestarted = false;
+        } else if (this.wTapPending) {
+            this.sprintRestarted = true;
         }
     }
 
     /**
-     * Called on each melee hit. A W-tap attempt is a sprint-stop that happened shortly before
-     * the hit; it succeeds when the hit lands while still not sprinting (sprint fully reset),
-     * matching the reference PotPvP wTapAllHits/wTapSuccessHits model.
+     * Consumes one recent sprint-stop cycle at an accepted melee hit. Success requires
+     * restarting sprint after the stop and still sprinting at the attack.
      */
     public void handleWTap(boolean sprintingNow) {
-        long msSinceSprintStop = System.currentTimeMillis() - this.lastSprintStopMillis;
-        if (msSinceSprintStop < 0 || msSinceSprintStop > WTAP_WINDOW_MS) {
+        if (!this.wTapPending) return;
+        this.wTapPending = false;
+        long elapsed = System.nanoTime() - this.lastSprintStopNanos;
+        if (elapsed < 0L || elapsed > WTAP_WINDOW_NANOS) {
             return;
         }
         this.wTapAttempts++;
-        if (!sprintingNow) {
+        if (this.sprintRestarted && sprintingNow) {
             this.wTapSuccesses++;
         }
     }
@@ -143,6 +156,46 @@ public class MatchGamePlayerData {
         this.criticalHits++;
     }
 
+    public void recordJump(long nowNanos) {
+        this.jumpStartedNanos = nowNanos;
+        this.jumpPending = true;
+    }
+
+    /** Consumes one jump when an accepted opponent attack arrives within its window. */
+    public void recordJumpReset(long nowNanos, long windowNanos) {
+        if (!this.jumpPending) return;
+        long elapsed = nowNanos - this.jumpStartedNanos;
+        this.jumpPending = false;
+        if (elapsed >= 0L && elapsed <= windowNanos) this.jumpResets++;
+    }
+
+    public void clearRatingInputWindows() {
+        this.jumpPending = false;
+        this.pendingAimSwings = 0;
+        this.wTapPending = false;
+        this.sprintRestarted = false;
+    }
+
+    public void recordAimAttempt(boolean onTarget) {
+        this.aimAttempts++;
+        if (onTarget) this.aimSuccesses++;
+    }
+
+    /** Explicit attacks are sampled before damage, including the hit that ends a match. */
+    public void expectAimSwing(long nowNanos) {
+        if (nowNanos - this.lastAimAttackNanos > 250_000_000L) this.pendingAimSwings = 0;
+        this.lastAimAttackNanos = nowNanos;
+        this.pendingAimSwings++;
+    }
+
+    /** The following main-hand animation belongs to the already sampled attack. */
+    public boolean consumeAimSwing(long nowNanos) {
+        if (nowNanos - this.lastAimAttackNanos > 250_000_000L) this.pendingAimSwings = 0;
+        if (this.pendingAimSwings <= 0) return false;
+        this.pendingAimSwings--;
+        return true;
+    }
+
     public void incrementBlockedHits() {
         this.blockedHits++;
     }
@@ -167,8 +220,9 @@ public class MatchGamePlayerData {
     }
 
     /**
-     * W-tap rate as a percentage of all W-tap attempts (successful / attempts), matching the
-     * reference PotPvP calcWTap calculation. Returns 0 when there were no attempts.
+     * W-tap rate as a percentage of observed sprint-reset attempts (successful / attempts).
+     * PotPvP uses the same ratio, but obtains its eligible hits from PlayerWtapEvent.
+     * Returns 0 when there were no attempts.
      * W-tap 命中率 = 成功 W-tap 次数 / W-tap 尝试次数；无尝试时返回 0。
      */
     public int getWTapPercentage() {

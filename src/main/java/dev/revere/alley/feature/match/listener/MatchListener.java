@@ -95,8 +95,12 @@ public class MatchListener implements Listener {
         Player player = event.getPlayer();
         ProfileService profileService = AlleyPlugin.getInstance().getService(ProfileService.class);
         Profile profile = profileService.getProfile(player.getUniqueId());
-        Match match = profile.getMatch();
+        Match match = profile == null ? null : profile.getMatch();
         if (match == null) return;
+
+        MatchGamePlayer gamePlayer = match.getFromAllGamePlayers(player);
+        if (gamePlayer == null || gamePlayer.isDead() || gamePlayer.isEliminated()
+                || gamePlayer.isDisconnected()) return;
 
         Kit matchKit = match.getKit();
         if (profile.getState() == ProfileState.PLAYING && profile.getMatch().getState() == MatchState.RUNNING) {
@@ -116,11 +120,11 @@ public class MatchListener implements Listener {
 
                     if (match.getKit().isSettingEnabled(KitSettingStickFight.class)) {
                         RoundsMatch roundsMatch = (RoundsMatch) match;
-                        roundsMatch.handleDeath(player, EntityDamageEvent.DamageCause.VOID);
+                        eliminateMatchPlayer(player, roundsMatch, EntityDamageEvent.DamageCause.VOID);
                         return;
                     }
 
-                    profile.getMatch().handleDeath(player, EntityDamageEvent.DamageCause.VOID);
+                    eliminateMatchPlayer(player, match, EntityDamageEvent.DamageCause.VOID);
                 }
             }
         }
@@ -362,8 +366,6 @@ public class MatchListener implements Listener {
             return;
         }
 
-        profile.getMatch().handleDeath(player, cause);
-
         // Safety net only. Normal match deaths are intercepted in onMatchLethalDamage
         // (synthetic death, player stays alive), so this never runs for them. It
         // rescues the rare genuine death (e.g. an external plugin or an unhandled
@@ -371,6 +373,10 @@ public class MatchListener implements Listener {
         AlleyPlugin.getInstance().getServer().getScheduler().runTaskLater(AlleyPlugin.getInstance(), () -> {
             if (player.isDead()) player.spigot().respawn();
         }, 1L);
+
+        // Schedule native recovery first so a one-tick match respawn runs on the
+        // live entity, after PlayerRespawnEvent has completed.
+        profile.getMatch().handleDeath(player, cause);
     }
 
     @EventHandler

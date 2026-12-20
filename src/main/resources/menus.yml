@@ -15,10 +15,12 @@ menus:
           - " &fBest Combo: &6{longest_combo}"
           - ""
           - "&6&lPlayer"
-          - " &fRegen: &6{regen} {heart}"
+          - " &fRegen: &6{regen} ❤"
           - " &fW-Tap: &6{w_taps}%"
           - " &fHighest CPS: &6{highest_combat_cps}"
-          - " &fRating: &6{rating} ※"
+          - " &fAim Accuracy: &6{aim_accuracy}%"
+          - " &fJump Resets: &6{jump_resets}"
+          - " &fRating: &6{rating} ✫"
         item: "DIAMOND_SWORD"
         durability: 0
       potions:

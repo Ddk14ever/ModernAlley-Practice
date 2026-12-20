@@ -17,13 +17,16 @@ public final class MatchRatingHistoryCodec {
                 .append("arena", match.getArena())
                 .append("winner", match.getWinner().toString())
                 .append("loser", match.getLoser().toString())
+                .append("winnerName", match.getWinnerName())
+                .append("loserName", match.getLoserName())
+                .append("botMatch", match.isBotMatch())
                 .append("creationTime", match.getCreationTime())
                 .append("ranked", match.isRanked())
                 .append("rating", match.getRating())
                 .append("ratingEndReason", match.getRatingEndReason());
         MatchRatingResult rating = match.getRatingDetails();
         if (rating != null) {
-            document.append("ratingDetails", new Document("version", 1)
+            document.append("ratingDetails", new Document("version", 2)
                     .append("participantA", rating.getParticipantA().toString())
                     .append("participantB", rating.getParticipantB().toString())
                     .append("ratingA", rating.getRatingA())
@@ -32,7 +35,8 @@ public final class MatchRatingHistoryCodec {
                     .append("endReason", rating.getEndReason().name())
                     .append("statsA", serializeStats(rating.getStatsA()))
                     .append("statsB", serializeStats(rating.getStatsB()))
-                    .append("contributions", new Document(rating.getContributions())));
+                    .append("contributions", new Document(rating.getContributions()))
+                    .append("contributionsB", new Document(rating.getContributionsB())));
         }
         return document;
     }
@@ -42,18 +46,31 @@ public final class MatchRatingHistoryCodec {
                 UUID.fromString(requiredString(document, "winner")), UUID.fromString(requiredString(document, "loser")),
                 number(document, "creationTime", 0L).longValue());
         match.setRanked(document.getBoolean("ranked", false));
+        match.setWinnerName(document.getString("winnerName"));
+        match.setLoserName(document.getString("loserName"));
+        match.setBotMatch(document.getBoolean("botMatch", false));
         match.setRatingEndReason(document.getString("ratingEndReason"));
         Object storedRating = document.get("rating");
         if (storedRating instanceof Number rating && Double.isFinite(rating.doubleValue())) {
             match.setRating(rating.doubleValue());
         }
         Document rating = document.get("ratingDetails", Document.class);
-        if (rating == null || rating.getInteger("version", 1) != 1) return match;
+        if (rating == null) return match;
+        int version = number(rating, "version", 1).intValue();
+        if (version < 1 || version > 2) return match;
 
         Document components = rating.get("contributions", Document.class);
         Map<String, Double> contributions = new LinkedHashMap<>();
         if (components != null) {
             components.forEach((metric, value) -> contributions.put(metric, number(components, metric, 0.0D).doubleValue()));
+        }
+        Map<String, Double> contributionsB = new LinkedHashMap<>();
+        Document componentsB = rating.get("contributionsB", Document.class);
+        if (version == 1) {
+            contributions.forEach((metric, value) -> contributionsB.put(metric, -value));
+        } else if (componentsB != null) {
+            componentsB.forEach((metric, value) ->
+                    contributionsB.put(metric, number(componentsB, metric, 0.0D).doubleValue()));
         }
         match.setRatingDetails(new MatchRatingResult(
                 UUID.fromString(requiredString(rating, "participantA")), UUID.fromString(requiredString(rating, "participantB")),
@@ -61,7 +78,7 @@ public final class MatchRatingHistoryCodec {
                 number(rating, "durationMillis", 0L).longValue(),
                 MatchRatingEndReason.valueOf(requiredString(rating, "endReason")),
                 deserializeStats(rating.get("statsA", Document.class)),
-                deserializeStats(rating.get("statsB", Document.class)), contributions));
+                deserializeStats(rating.get("statsB", Document.class)), contributions, contributionsB));
         return match;
     }
 
@@ -82,7 +99,11 @@ public final class MatchRatingHistoryCodec {
                 .append("thrownPotions", stats.thrownPotions())
                 .append("resolvedPotions", stats.resolvedPotions())
                 .append("bowHits", stats.bowHits())
-                .append("bowShots", stats.bowShots());
+                .append("bowShots", stats.bowShots())
+                .append("criticalHits", stats.criticalHits())
+                .append("jumpResets", stats.jumpResets())
+                .append("aimSuccesses", stats.aimSuccesses())
+                .append("aimAttempts", stats.aimAttempts());
     }
 
     private static MatchRatingStats deserializeStats(Document document) {
@@ -95,7 +116,9 @@ public final class MatchRatingHistoryCodec {
                 number(stats, "longestCombo", 0).intValue(), number(stats, "wTapSuccesses", 0).intValue(),
                 number(stats, "wTapAttempts", 0).intValue(), number(stats, "missedPotions", 0).intValue(),
                 number(stats, "thrownPotions", 0).intValue(), number(stats, "resolvedPotions", 0).intValue(),
-                number(stats, "bowHits", 0).intValue(), number(stats, "bowShots", 0).intValue());
+                number(stats, "bowHits", 0).intValue(), number(stats, "bowShots", 0).intValue(),
+                number(stats, "criticalHits", 0).intValue(), number(stats, "jumpResets", 0).intValue(),
+                number(stats, "aimSuccesses", 0).intValue(), number(stats, "aimAttempts", 0).intValue());
     }
 
     private static Number number(Document document, String key, Number fallback) {
