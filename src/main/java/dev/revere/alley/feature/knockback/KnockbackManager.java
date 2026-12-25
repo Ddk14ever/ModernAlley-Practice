@@ -657,9 +657,16 @@ public class KnockbackManager implements dev.revere.alley.bootstrap.lifecycle.Se
             return minemenClubListener == null ? null : minemenClubListener.deliverBotVelocity(player);
         }
         PlayerKnockbackData data = getPlayerData(player);
+        boolean capturedNeedsApplication = data.isServerControlledVelocityNeedsApplication();
         Vector captured = data.consumeCapturedKnockback();
+        data.consumeServerControlledVelocityNeedsApplication();
         Vector pending = consumePendingKnockback(player, player.getVelocity());
-        Vector applied = pending != null ? pending : captured;
+        // PlayerVelocityEvent already leaves the event velocity on a normal
+        // entity. Replaying every captured packet made a bot receive one extra
+        // tick of flight and could reverse its motion after the original hit.
+        // Only native melee needs the captured vector restored because NMS can
+        // restore the old ServerPlayer motion after sending that packet.
+        Vector applied = pending != null ? pending : (capturedNeedsApplication ? captured : null);
         if (applied != null) {
             player.setVelocity(applied);
         }

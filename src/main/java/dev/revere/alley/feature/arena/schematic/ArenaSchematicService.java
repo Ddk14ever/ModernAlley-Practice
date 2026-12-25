@@ -42,8 +42,9 @@ public interface ArenaSchematicService extends Service {
      *
      * @param arena The arena whose schematic needs updating.
      *              需要更新原理图的竞技场。
+     * @return whether the schematic was successfully replaced
      */
-    void updateSchematic(Arena arena);
+    boolean updateSchematic(Arena arena);
 
     /**
      * Pastes a schematic into the world at a specific location.
@@ -71,6 +72,15 @@ public interface ArenaSchematicService extends Service {
      */
     CompletableFuture<Void> pasteRegionAsync(Location location, File schematicFile,
                                              Location targetMinimum, Location targetMaximum);
+
+    /**
+     * Pastes the priority region and then the full map using one clipboard version.
+     */
+    ArenaPaste pasteWithPriorityAsync(Location location, File schematicFile,
+                                     Location targetMinimum, Location targetMaximum);
+
+    record ArenaPaste(CompletableFuture<Void> priorityPaste, CompletableFuture<Void> fullPaste) {
+    }
 
     /**
      * Deletes the physical blocks of a temporary arena from the world.

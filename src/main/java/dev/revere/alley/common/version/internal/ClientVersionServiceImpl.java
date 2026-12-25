@@ -34,7 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Service(provides = ClientVersionService.class, priority = 200)
 public class ClientVersionServiceImpl implements ClientVersionService, Listener {
-    private record ClientProtocol(Player player, int protocol) {}
+    private record ClientProtocol(Player player, int protocol, int serverProtocol) {}
     private final Map<UUID, ClientProtocol> protocols = new ConcurrentHashMap<>();
 
     /** Reflection handles into ViaVersion's API; resolved once, then reused. */
@@ -88,7 +88,10 @@ public class ClientVersionServiceImpl implements ClientVersionService, Listener 
         if (!Bukkit.isPrimaryThread()) return resolveViaVersion(player);
 
         int resolved = resolve(player);
-        if (resolved > 0) this.protocols.put(player.getUniqueId(), new ClientProtocol(player, resolved));
+        if (resolved > 0) {
+            this.protocols.put(player.getUniqueId(),
+                    new ClientProtocol(player, resolved, resolveProtocolLib(player)));
+        }
         return resolved;
     }
 
@@ -104,10 +107,27 @@ public class ClientVersionServiceImpl implements ClientVersionService, Listener 
         return protocol == PROTOCOL_1_7_2 || protocol == PROTOCOL_1_7_10;
     }
 
+    @Override
+    public boolean isCrossVersion(Player player) {
+        if (player == null) return false;
+        ClientProtocol cached = this.protocols.get(player.getUniqueId());
+        if (cached != null && cached.player() == player) {
+            return cached.protocol() > 0 && cached.serverProtocol() > 0
+                    && cached.protocol() != cached.serverProtocol();
+        }
+        if (!Bukkit.isPrimaryThread()) return false;
+        cache(player);
+        cached = this.protocols.get(player.getUniqueId());
+        return cached != null && cached.player() == player
+                && cached.protocol() > 0 && cached.serverProtocol() > 0
+                && cached.protocol() != cached.serverProtocol();
+    }
+
     private void cache(Player player) {
         int resolved = resolve(player);
         if (resolved <= 0) return;
-        this.protocols.put(player.getUniqueId(), new ClientProtocol(player, resolved));
+        this.protocols.put(player.getUniqueId(),
+                new ClientProtocol(player, resolved, resolveProtocolLib(player)));
         if (isDebug() && resolved < PROTOCOL_1_13) {
             Logger.info("Detected legacy client " + player.getName() + " (protocol " + resolved + ").");
         }

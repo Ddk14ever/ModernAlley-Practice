@@ -1,7 +1,6 @@
 match-rating:
   enabled: true
-  # Ranked, unranked, party, duo and FFA combat matches are rated independently of Elo.
-  # Combat Bot matches receive informational ratings without changing win/loss or Elo statistics.
+  # Combat Bot matches also receive informational ratings without changing win/loss or Elo statistics.
   # Gomoku Bot games have no combat rating.
   # The first implementation rates regular elimination finishes. Forfeits, environment deaths,
   # and administrative cancellations remain available as distinct match end reasons.
@@ -22,7 +21,7 @@ match-rating:
     # Each player is mapped independently. Both may finish above or below 1.00.
     # Each rating lies between 1 / upper-limit and upper-limit.
     # With upper-limit 1.8, the lower endpoint is about 0.556.
-    upper-limit: 1.8
+    upper-limit: 2.5
     # Controls the curve between equal play and the endpoints. Zero selects a linear log mapping.
     sensitivity: 1.5
   display:
@@ -32,12 +31,12 @@ match-rating:
     # {rating-color} is red below 0.95, white from 0.95 through 1.05, and green above 1.05.
     result-suffix: ' &f&l( {rating-color}&l{rating} Rating &f&l)'
     # Shown below the MVP name first. After 2 seconds, the subtitle switches to music information.
-    mvp-subtitle: '&fRating: &6{rating} ※'
+    mvp-subtitle: '&fRating: &6{rating} ✦'
   profiles:
     # Priority is kit override, combat mechanics override, then default.
     # Unsupported metrics are always omitted and their weights redistributed over the active metrics.
     # Per-minute values use count * 60 / (match seconds + rate-smoothing-seconds).
-    # Relative metrics compare each player with the average of the opposing team.
+    # Health, resources, kills, deaths and per-minute metrics compare the two players.
     # Combo and technique metrics compare each player's own value with reference.
     # Rates and their references use fractions (0.40 means 40%).
     # Jump resets use raw counts, grant bonus only, and are never divided by time.
@@ -50,11 +49,11 @@ match-rating:
         damage-per-minute:
           # Effective damage attributed to the opponent, including absorbed damage and excluding overkill.
           enabled: true
-          weight: 0.18
+          weight: 0.12
           scale: 35.0
         melee-hits-per-minute:
           enabled: true
-          weight: 0.12
+          weight: 0.11
           scale: 12.0
         blocked-hits-per-minute:
           enabled: true
@@ -62,19 +61,19 @@ match-rating:
           scale: 3.0
         final-health:
           enabled: true
-          weight: 0.18
+          weight: 0.04
           scale: 20.0
         healing-potions-remaining:
           enabled: true
-          weight: 0.07
+          weight: 0.12
           scale: 8.0
         golden-apples-remaining:
           enabled: true
-          weight: 0.07
+          weight: 0.12
           scale: 4.0
         kills:
           enabled: true
-          weight: 0.03
+          weight: 0.06
           scale: 1.0
         deaths:
           enabled: true
@@ -87,7 +86,7 @@ match-rating:
           scale: 4.0
         w-tap-rate:
           enabled: true
-          weight: 0.08
+          weight: 0.1
           reference: 0.40
           scale: 0.40
         splash-potion-accuracy:
@@ -111,7 +110,7 @@ match-rating:
           # Accepted melee critical hits / accepted melee hits, sharing the same counting path.
           enabled: true
           weight: 0.05
-          reference: 0.25
+          reference: 0.15
           scale: 0.25
         aim-accuracy:
           # On-target attempts / eligible close-range melee attempts, including misses.

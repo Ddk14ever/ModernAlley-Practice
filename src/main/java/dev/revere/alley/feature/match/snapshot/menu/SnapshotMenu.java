@@ -1,6 +1,7 @@
 package dev.revere.alley.feature.match.snapshot.menu;
 
 import dev.revere.alley.AlleyPlugin;
+import dev.revere.alley.common.PotionUtil;
 import dev.revere.alley.library.menu.Button;
 import dev.revere.alley.library.menu.Menu;
 import dev.revere.alley.core.config.ConfigService;
@@ -147,11 +148,12 @@ public class SnapshotMenu extends Menu {
      *        按钮设置在配置文件中的路径。
      */
     private void getPotionsDataButton(Map<Integer, Button> buttons, FileConfiguration config, String path) {
+        int remaining = this.snapshot.getAmountOfPotionsInInventory();
         buttons.put(50, new SnapshotDataButton(
                 config.getString(path + ".potions.name"),
 
                 config.getStringList(path + ".potions.lore").stream().map(line -> line
-                        .replaceAll("\\{potions_remaining}", String.valueOf(this.snapshot.getAmountOfPotionsInInventory()))
+                        .replace("{potions_remaining}", String.valueOf(remaining))
                         .replaceAll("\\{potions_thrown}", String.valueOf(this.snapshot.getThrownPotions()))
                         .replaceAll("\\{potions_wasted}", String.valueOf(Math.max(0, this.snapshot.getThrownPotions() - this.snapshot.getMissedPotions())))
                         .replaceAll("\\{potions_missed}", String.valueOf(this.snapshot.getMissedPotions()))
@@ -159,9 +161,9 @@ public class SnapshotMenu extends Menu {
                         .replaceAll("\\{heart}", Symbol.HEART)
                 ).collect(Collectors.toList()),
 
-                Material.getMaterial(config.getString(path + ".potions.item", "POTION")),
-                config.getInt(path + ".potions.durability", 0),
-                Math.max(1, this.snapshot.getAmountOfPotionsInInventory())
+                PotionUtil.createSplashHealthPotion(),
+                0,
+                Math.max(1, remaining)
         ));
     }
 
@@ -219,7 +221,7 @@ public class SnapshotMenu extends Menu {
 
                 Material.getMaterial(config.getString(path + ".food.item", "COOKED_BEEF")),
                 config.getInt(path + ".food.durability", 0),
-                1
+                Math.max(1, this.snapshot.getFoodLevel())
         ));
     }
 
@@ -235,18 +237,20 @@ public class SnapshotMenu extends Menu {
      *        按钮设置在配置文件中的路径。
      */
     private void getHealthDataButton(Map<Integer, Button> buttons, FileConfiguration config, String path) {
+        double health = this.snapshot.getHealth();
+        String displayHealth = String.format(Locale.US, "%.1f", health);
         buttons.put(47, new SnapshotDataButton(
                 config.getString(path + ".health.name"),
 
                 config.getStringList(path + ".health.lore").stream().map(line -> line
-                        .replaceAll("\\{health}", String.valueOf(this.snapshot.getHealth()))
+                        .replace("{health}", displayHealth)
                         .replaceAll("\\{absorption}", String.valueOf(Math.round(this.snapshot.getAbsorption())))
                         .replaceAll("\\{heart}", Symbol.HEART)
                 ).collect(Collectors.toList()),
 
-                Material.getMaterial(config.getString(path + ".health.item", "GOLDEN_APPLE")),
-                config.getInt(path + ".health.durability", 0),
-                1
+                Material.GOLDEN_APPLE,
+                0,
+                Math.max(1, (int) Math.round(health))
         ));
     }
 }

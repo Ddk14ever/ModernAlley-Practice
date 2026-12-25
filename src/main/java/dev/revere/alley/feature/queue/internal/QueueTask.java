@@ -784,7 +784,11 @@ public class QueueTask implements Runnable {
      */
     private Arena getArena(Queue queue) {
         ArenaService arenaService = AlleyPlugin.getInstance().getService(ArenaService.class);
-        return arenaService.getRandomArena(queue.getKit());
+        List<Arena> candidates = arenaService.getMatchArenaTemplates(queue.getKit());
+        if (candidates.isEmpty()) return null;
+
+        Arena selected = candidates.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(candidates.size()));
+        return arenaService.selectArenaWithPotentialTemporaryCopy(selected);
     }
 
     /**

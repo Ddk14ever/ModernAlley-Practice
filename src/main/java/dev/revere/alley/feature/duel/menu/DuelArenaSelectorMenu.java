@@ -47,10 +47,9 @@ public class DuelArenaSelectorMenu extends PaginatedMenu {
 
         int slot = 0;
 
-        for (Arena arena : AlleyPlugin.getInstance().getService(ArenaService.class).getArenas()) {
-            if (arena.getKits().contains(this.kit.getName()) && arena.isEnabled()) {
-                buttons.put(slot++, new DuelArenaSelectorButton(this.targetPlayer, this.kit, arena));
-            }
+        ArenaService arenas = AlleyPlugin.getInstance().getService(ArenaService.class);
+        for (Arena arena : arenas.getMatchArenaTemplates(this.kit)) {
+            buttons.put(slot++, new DuelArenaSelectorButton(this.targetPlayer, this.kit, arena));
         }
 
         return buttons;

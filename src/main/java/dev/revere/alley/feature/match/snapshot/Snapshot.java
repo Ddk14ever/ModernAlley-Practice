@@ -1,11 +1,13 @@
 package dev.revere.alley.feature.match.snapshot;
 
 import dev.revere.alley.common.InventoryUtil;
+import dev.revere.alley.common.PotionUtil;
 import lombok.Getter;
 import lombok.Setter;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.potion.PotionEffectType;
 
 import java.util.List;
 import java.util.UUID;
@@ -121,8 +123,8 @@ public class Snapshot {
     }
 
     /**
-     * Get the amount of potions in the player's inventory.
-     * 获取玩家物品栏中的药水数量。
+     * Gets the amount of Splash Potions of Instant Health II in the snapshot inventory.
+     * 获取快照物品栏中的喷溅型瞬间治疗 II 药水数量。
      *
      * @return the amount of potions in the inventory
      *         物品栏中的药水数量
@@ -130,7 +132,9 @@ public class Snapshot {
     public int getAmountOfPotionsInInventory() {
         int amount = 0;
         for (ItemStack item : this.inventory) {
-            if (item != null && item.getType() == Material.SPLASH_POTION) {
+            if (item != null && item.getType() == Material.SPLASH_POTION
+                    && PotionUtil.getPotionEffects(item).stream().anyMatch(effect ->
+                            effect.getType().equals(PotionEffectType.INSTANT_HEALTH) && effect.getAmplifier() == 1)) {
                 amount += item.getAmount();
             }
         }

@@ -22,10 +22,12 @@ public final class HttpPackServer {
 
     private com.sun.net.httpserver.HttpServer server;
     private final String packUrl;
+    private final boolean externalUrl;
 
-    private HttpPackServer(com.sun.net.httpserver.HttpServer server, String packUrl) {
+    private HttpPackServer(com.sun.net.httpserver.HttpServer server, String packUrl, boolean externalUrl) {
         this.server = server;
         this.packUrl = packUrl;
+        this.externalUrl = externalUrl;
     }
 
     /**
@@ -45,7 +47,7 @@ public final class HttpPackServer {
                 dev.revere.alley.core.locale.internal.impl.SettingsLocaleImpl.MVP_MUSIC_PACK_URL_OVERRIDE);
         if (overrideUrl != null && !overrideUrl.isEmpty()) {
             plugin.getLogger().info("[Alley] MVP pack using override URL: " + overrideUrl);
-            return new HttpPackServer(null, overrideUrl);
+            return new HttpPackServer(null, overrideUrl, true);
         }
 
         // Read config
@@ -114,7 +116,7 @@ public final class HttpPackServer {
 
                 plugin.getLogger().info("[Alley] HTTP pack server started on port " + tryPort
                         + " (public URL: " + url + ")");
-                return new HttpPackServer(srv, url);
+                return new HttpPackServer(srv, url, false);
             } catch (IOException e) {
                 // port busy, try next
             }
@@ -135,5 +137,9 @@ public final class HttpPackServer {
     /** The full URL for downloading the resource pack. */
     public String getPackUrl() {
         return packUrl;
+    }
+
+    public boolean isExternalUrl() {
+        return externalUrl;
     }
 }

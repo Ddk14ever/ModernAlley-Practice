@@ -139,7 +139,7 @@ public class DuelRequestServiceImpl implements DuelRequestService {
             finalArena = this.arenaService.getArenaByName(((StandAloneArena) finalArena).getOriginalArenaName());
         }
 
-        if (finalArena == null) {
+        if (finalArena == null || !this.arenaService.getMatchArenaTemplates(kit).contains(finalArena)) {
             sender.sendMessage(this.localeService.getString(GlobalMessagesLocaleImpl.ERROR_DUEL_REQUESTS_NO_ARENA));
             return;
         }
@@ -173,11 +173,7 @@ public class DuelRequestServiceImpl implements DuelRequestService {
     }
 
     private Arena selectArenaTemplate(Kit kit) {
-        List<Arena> candidates = this.arenaService.getArenas().stream()
-                .filter(Arena::isEnabled)
-                .filter(arena -> arena.getKits().contains(kit.getName()))
-                .filter(arena -> !(arena instanceof StandAloneArena standalone && standalone.isSkyWarsArena()))
-                .toList();
+        List<Arena> candidates = this.arenaService.getMatchArenaTemplates(kit);
         return candidates.isEmpty() ? null : candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()));
     }
 
@@ -446,8 +442,7 @@ public class DuelRequestServiceImpl implements DuelRequestService {
         }
         if (duelRequest.getKit() == null || !duelRequest.getKit().isEnabled() || duelRequest.getArena() == null) return false;
         if (this.arenaService.getArenaByName(duelRequest.getArena().getName()) != duelRequest.getArena()
-                || !duelRequest.getArena().isEnabled()
-                || !duelRequest.getArena().getKits().contains(duelRequest.getKit().getName())) {
+                || !this.arenaService.getMatchArenaTemplates(duelRequest.getKit()).contains(duelRequest.getArena())) {
             duelRequest.getTarget().sendMessage(this.localeService.getString(GlobalMessagesLocaleImpl.ERROR_DUEL_REQUESTS_NO_ARENA));
             return false;
         }

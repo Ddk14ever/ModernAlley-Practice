@@ -23,6 +23,8 @@ public class PlayerKnockbackData {
     private boolean serverControlled;
     private boolean captureServerControlledVelocity;
     private Vector serverControlledVelocity;
+    /** Whether the captured velocity must be restored after native melee rewrites motion. */
+    private boolean serverControlledVelocityNeedsApplication;
     private long pendingNativeProjectileVelocityTick = Long.MIN_VALUE;
     private boolean suppressLegacyPearlVelocity;
     private boolean legacyDamageWindowActive;
@@ -64,10 +66,21 @@ public class PlayerKnockbackData {
     public void setCaptureServerControlledVelocity(boolean capture) { this.captureServerControlledVelocity = capture; }
 
     public void setServerControlledVelocity(Vector velocity) { this.serverControlledVelocity = velocity; }
+    public boolean isServerControlledVelocityNeedsApplication() { return serverControlledVelocityNeedsApplication; }
+    public void setServerControlledVelocityNeedsApplication(boolean needsApplication) {
+        this.serverControlledVelocityNeedsApplication = needsApplication;
+    }
     public Vector consumeServerControlledVelocity() {
         Vector velocity = this.serverControlledVelocity;
         this.serverControlledVelocity = null;
+        this.serverControlledVelocityNeedsApplication = false;
         return velocity;
+    }
+
+    public boolean consumeServerControlledVelocityNeedsApplication() {
+        boolean needsApplication = this.serverControlledVelocityNeedsApplication;
+        this.serverControlledVelocityNeedsApplication = false;
+        return needsApplication;
     }
 
     /** Same captured slot, named for what it is: a vector seen on the velocity event. */
@@ -109,6 +122,7 @@ public class PlayerKnockbackData {
         this.suppressLegacyPearlVelocity = false;
         this.captureServerControlledVelocity = false;
         this.serverControlledVelocity = null;
+        this.serverControlledVelocityNeedsApplication = false;
         this.legacyDamageWindowActive = false;
         this.legacyDamageWindowTick = Long.MIN_VALUE;
         clearLegacyDamageSupplement();

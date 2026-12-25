@@ -17,6 +17,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.EquipmentSlot;
@@ -32,6 +33,14 @@ import java.util.Optional;
  * 自 18/07/2025
  */
 public class ItemListener implements Listener {
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    private void onGoldenHeadPlace(BlockPlaceEvent event) {
+        ItemStack item = event.getItemInHand();
+        if (isGoldenHead(item)) {
+            event.setCancelled(true);
+        }
+    }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     private void onInteract(PlayerInteractEvent event) {
@@ -54,10 +63,7 @@ public class ItemListener implements Listener {
         }
 
         ItemService itemService = AlleyPlugin.getInstance().getService(ItemService.class);
-        ItemStack goldenHead = itemService.getGoldenHead();
-        if (item.getType() == Material.PLAYER_HEAD && item.hasItemMeta()
-                && item.getItemMeta().hasDisplayName()
-                && item.getItemMeta().getDisplayName().equals(goldenHead.getItemMeta().getDisplayName())) {
+        if (isGoldenHead(item)) {
             event.setCancelled(true);
             event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
 
@@ -75,6 +81,16 @@ public class ItemListener implements Listener {
             event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
             itemService.performSpecialGoldenAppleConsume(player, item);
         }
+    }
+
+    private boolean isGoldenHead(ItemStack item) {
+        ItemService itemService = AlleyPlugin.getInstance().getService(ItemService.class);
+        if (itemService.getCustomItemType(item) == CustomItemType.GOLDEN_HEAD) return true;
+        ItemStack configured = itemService.getGoldenHead();
+        return item != null && item.getType() == Material.PLAYER_HEAD
+                && item.hasItemMeta() && configured.hasItemMeta()
+                && item.getItemMeta().hasDisplayName() && configured.getItemMeta().hasDisplayName()
+                && item.getItemMeta().getDisplayName().equals(configured.getItemMeta().getDisplayName());
     }
 
     /**

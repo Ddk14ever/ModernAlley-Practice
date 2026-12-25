@@ -7,6 +7,7 @@ import dev.revere.alley.core.profile.Profile;
 import dev.revere.alley.core.profile.ProfileService;
 import dev.revere.alley.feature.item.CustomItemType;
 import dev.revere.alley.feature.item.ItemService;
+import dev.revere.alley.feature.item.WeaponSound;
 import dev.revere.alley.feature.match.Match;
 import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
 import com.comphenix.protocol.PacketType;
@@ -20,10 +21,13 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
+import org.bukkit.metadata.FixedMetadataValue;
+import org.bukkit.metadata.MetadataValue;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Snowball;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -38,7 +42,11 @@ import org.bukkit.event.player.PlayerAnimationEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import io.papermc.paper.event.player.PlayerStopUsingItemEvent;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.NamespacedKey;
@@ -47,6 +55,7 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.Sound;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.RayTraceResult;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
 import java.util.Map;
@@ -56,8 +65,12 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** First-pass AK-47/AWP implementation. */
 public final class CustomItemListener implements Listener {
+    private static final double HEADSHOT_SOUND_RANGE = 30.0D;
+    private static final String PENDING_HEADSHOT_METADATA = "alley_pending_headshot";
     private final Map<UUID, BukkitTask> automaticFire = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastAkUseNanos = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> akBurstShots = new ConcurrentHashMap<>();
+    private final Map<UUID, ViewKick> viewKicks = new ConcurrentHashMap<>();
     /**
      * A left click can arrive both as an interact event and as an arm-animation
      * packet.  Keep a very small guard so an AWP click can be handled through
@@ -67,7 +80,7 @@ public final class CustomItemListener implements Listener {
     /** Item draw/equip lock, and the AWP's post-shot lock, in epoch millis. */
     private final Map<UUID, Long> weaponReadyAt = new ConcurrentHashMap<>();
     private final Map<UUID, Long> awpCooldownUntil = new ConcurrentHashMap<>();
-    private final Set<UUID> weaponEquipped = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, CustomItemType> weaponEquipped = new ConcurrentHashMap<>();
     private final Set<UUID> experienceHudOverride = ConcurrentHashMap.newKeySet();
     private final Set<UUID> scoped = ConcurrentHashMap.newKeySet();
     private final Map<UUID, ReloadState> reloads = new ConcurrentHashMap<>();
@@ -77,6 +90,30 @@ public final class CustomItemListener implements Listener {
     /** Helmet worn before the scope pumpkin, so it can be restored on unscope. */
     private final Map<UUID, ItemStack> scopedHelmet = new ConcurrentHashMap<>();
     private final Set<UUID> weaponNoKnockback = ConcurrentHashMap.newKeySet();
+    private final NamespacedKey scopeZoomModifierKey =
+            new NamespacedKey(AlleyPlugin.getInstance(), "awp_scope_zoom");
+
+    // A softened CS2-style AK spray. Each entry is the shot's yaw/pitch offset
+    // from the player's aim, so a burst follows the same path every time.
+    private static final double[] AK_RECOIL_YAW = {
+            0.0D, 0.0D, -0.08D, -0.18D, -0.32D, -0.48D, -0.62D, -0.68D, -0.55D, -0.30D,
+            0.02D, 0.34D, 0.62D, 0.78D, 0.76D, 0.58D, 0.28D, -0.08D, -0.42D, -0.68D,
+            -0.76D, -0.60D, -0.30D, 0.08D, 0.42D, 0.68D, 0.82D, 0.76D, 0.52D, 0.18D
+    };
+    private static final double[] AK_RECOIL_PITCH = {
+            0.0D, -0.18D, -0.38D, -0.62D, -0.88D, -1.15D, -1.42D, -1.69D, -1.96D, -2.23D,
+            -2.50D, -2.77D, -3.04D, -3.31D, -3.58D, -3.85D, -4.12D, -4.39D, -4.66D, -4.93D,
+            -5.20D, -5.47D, -5.74D, -6.01D, -6.28D, -6.55D, -6.82D, -7.09D, -7.36D, -7.63D
+    };
+
+    private static final class ViewKick {
+        private double remainingPitch;
+        private double remainingYaw;
+        private int recoveryTicks;
+        private int shots;
+    }
+
+    private record PendingHeadshot(UUID attackerId, Location impactLocation) {}
 
     public CustomItemListener() {
         // Keep the ammo HUD and held-item effects independent of the firing task.
@@ -84,11 +121,12 @@ public final class CustomItemListener implements Listener {
         Bukkit.getScheduler().runTaskTimer(AlleyPlugin.getInstance(), () -> {
             ItemService items = AlleyPlugin.getInstance().getService(ItemService.class);
             for (Player player : Bukkit.getOnlinePlayers()) {
+                updateViewKick(player);
                 updateAwpSlowness(player, items);
                 updateAmmoActionBar(player, items);
                 updateWeaponCooldownHud(player, items);
             }
-        }, 1L, 2L);
+        }, 1L, 1L);
         registerUsePacketTracker();
     }
 
@@ -111,18 +149,15 @@ public final class CustomItemListener implements Listener {
 
         if (type == CustomItemType.AWP
                 && (action == Action.RIGHT_CLICK_AIR || action == Action.RIGHT_CLICK_BLOCK)) {
-            // Scope toggles: right-click again cancels it. Scoping equips a
-            // pumpkin (telescope-lens overlay from the pack), applies the scoped
-            // aim-slow, and zooms the FOV to the configured scope-fov through a
-            // negative walkSpeed ability plus a movement-speed modifier. No
-            // item-use state is entered, so left-click firing keeps working.
             event.setCancelled(true);
             event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
-            if (this.scoped.contains(player.getUniqueId())) {
+            if (event.getHand() != EquipmentSlot.HAND || isReloading(player)) return;
+            if (!this.scoped.add(player.getUniqueId())) {
                 clearScope(player);
             } else {
-                this.scoped.add(player.getUniqueId());
+                stopPickSound(player, CustomItemType.AWP);
                 applyScopeVisual(player);
+                WeaponSound.AWP_SNIPESCOPE.playBroadcast(player, 1.0F);
             }
             return;
         }
@@ -168,44 +203,39 @@ public final class CustomItemListener implements Listener {
         // slots, dropping, quitting, or dying.
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onHeld(PlayerItemHeldEvent event) {
-        stopAutomaticFire(event.getPlayer());
-        clearScope(event.getPlayer());
-        this.lastAwpShotNanos.remove(event.getPlayer().getUniqueId());
+        Player player = event.getPlayer();
+        stopAutomaticFire(player);
+        clearScope(player);
+        cancelReload(player);
+        clearEquippedWeapon(player);
+        this.lastAwpShotNanos.remove(player.getUniqueId());
         ItemService items = AlleyPlugin.getInstance().getService(ItemService.class);
-        CustomItemType newType = items.getCustomItemType(
-                event.getPlayer().getInventory().getItem(event.getNewSlot()));
+        CustomItemType newType = items.getCustomItemType(player.getInventory().getItem(event.getNewSlot()));
         if (newType == CustomItemType.AK47 || newType == CustomItemType.AWP) {
-            this.weaponEquipped.add(event.getPlayer().getUniqueId());
-            this.weaponReadyAt.put(event.getPlayer().getUniqueId(),
-                    System.currentTimeMillis() + weaponSwitchDelayMillis(newType));
-        } else {
-            this.weaponEquipped.remove(event.getPlayer().getUniqueId());
-            this.weaponReadyAt.remove(event.getPlayer().getUniqueId());
+            equipWeapon(player, newType);
         }
-        // Switching away at any point cancels the reload and restores the
-        // captured ammo/durability snapshot.
-        cancelReload(event.getPlayer(), true);
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onDrop(PlayerDropItemEvent event) {
         stopAutomaticFire(event.getPlayer());
         clearScope(event.getPlayer());
         this.lastAwpShotNanos.remove(event.getPlayer().getUniqueId());
-        cancelReload(event.getPlayer(), false);
+        cancelReload(event.getPlayer());
+        clearEquippedWeapon(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
         stopAutomaticFire(event.getPlayer());
+        this.viewKicks.remove(event.getPlayer().getUniqueId());
         clearScope(event.getPlayer());
-        cancelReload(event.getPlayer(), false);
+        cancelReload(event.getPlayer());
         this.lastAwpShotNanos.remove(event.getPlayer().getUniqueId());
-        this.weaponReadyAt.remove(event.getPlayer().getUniqueId());
         this.awpCooldownUntil.remove(event.getPlayer().getUniqueId());
-        this.weaponEquipped.remove(event.getPlayer().getUniqueId());
+        clearEquippedWeapon(event.getPlayer());
         this.experienceHudOverride.remove(event.getPlayer().getUniqueId());
         this.displacedSlowness.remove(event.getPlayer().getUniqueId());
         this.scopedHelmet.remove(event.getPlayer().getUniqueId());
@@ -213,13 +243,14 @@ public final class CustomItemListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onDeath(PlayerDeathEvent event) {
+        playPendingHeadshot(event.getEntity());
         stopAutomaticFire(event.getEntity());
+        this.viewKicks.remove(event.getEntity().getUniqueId());
         clearScope(event.getEntity());
-        cancelReload(event.getEntity(), false);
+        cancelReload(event.getEntity());
         this.lastAwpShotNanos.remove(event.getEntity().getUniqueId());
-        this.weaponReadyAt.remove(event.getEntity().getUniqueId());
         this.awpCooldownUntil.remove(event.getEntity().getUniqueId());
-        this.weaponEquipped.remove(event.getEntity().getUniqueId());
+        clearEquippedWeapon(event.getEntity());
         this.experienceHudOverride.remove(event.getEntity().getUniqueId());
     }
 
@@ -236,14 +267,36 @@ public final class CustomItemListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onAcceptedWeaponDamage(org.bukkit.event.entity.EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player victim)) return;
+        PendingHeadshot pending = getPendingHeadshot(victim);
+        if (pending == null || !isPendingHeadshotAttacker(event.getDamager(), pending)) return;
+        playPendingHeadshot(victim);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBulletHit(ProjectileHitEvent event) {
         if (!(event.getEntity() instanceof Snowball snowball)) return;
         if (!snowball.hasMetadata("alley_custom_ak")) return;
         if (!(snowball.getShooter() instanceof Player shooter)) return;
         Entity hit = event.getHitEntity();
         if (hit instanceof LivingEntity living && hit != shooter && hit.isValid()) {
-            double damage = config().getDouble("ak47.damage", 4.0D);
-            applyWeaponDamage(living, Math.max(0.0D, damage), shooter);
+            if (!isSameTeam(shooter, living)) {
+                double damage = config().getDouble("ak47.damage", 4.0D);
+                Vector direction = snowball.getVelocity().clone();
+                double speed = direction.length();
+                boolean headshot = false;
+                if (speed > 0.001D) {
+                    direction.normalize();
+                    // ProjectileHitEvent may expose the previous tick's position.
+                    // Cover the full flight segment so a fast AK round cannot skip the head between ticks.
+                    Vector start = snowball.getLocation().toVector()
+                            .subtract(direction.clone().multiply(0.5D));
+                    headshot = isHeadshot(living, start, direction, Math.max(1.0D, speed + 1.0D));
+                }
+                applyWeaponDamage(living, Math.max(0.0D, damage), shooter, headshot);
+                showHitFeedback(shooter);
+            }
         }
         snowball.remove();
     }
@@ -280,6 +333,7 @@ public final class CustomItemListener implements Listener {
         BukkitTask task = automaticFire.remove(player.getUniqueId());
         if (task != null) task.cancel();
         lastAkUseNanos.remove(player.getUniqueId());
+        akBurstShots.remove(player.getUniqueId());
     }
 
     private void fireAk47(Player player) {
@@ -299,11 +353,21 @@ public final class CustomItemListener implements Listener {
         // the inventory getter returned a detached copy.
         player.getInventory().setItemInMainHand(weapon);
         Location eye = player.getEyeLocation();
-        Vector direction = applySpread(eye.getDirection().normalize(),
-                config().getDouble("ak47.spread", 0.0D));
+        int shotIndex = this.akBurstShots.getOrDefault(player.getUniqueId(), 0);
+        this.akBurstShots.put(player.getUniqueId(), shotIndex + 1);
+        Vector direction = applyAkRecoil(eye, shotIndex);
+        if (isMovingTooFastForAccurateAk(player)) {
+            double movingSpread = config().getDouble("ak47.moving-spread",
+                    Math.max(0.08D, config().getDouble("ak47.spread", 0.03D)));
+            direction = applySpread(direction, movingSpread);
+        }
         Location muzzle = eye.clone().add(direction.clone().multiply(0.55D));
         spawnMuzzle(player, muzzle, particle("ak47.muzzle-particle", Particle.SMOKE));
-        player.getWorld().playSound(muzzle, Sound.ENTITY_ARROW_SHOOT, 0.75F, 1.65F);
+        // Entity-sourced playback keeps the shot attached to the shooter and lets
+        // every nearby client apply its own distance attenuation. Each shot uses
+        // the ordinary event so automatic fire can overlap naturally.
+        WeaponSound.AK47_SHOT.playAt(player, 1.0F);
+        applyViewKick(player, "ak47");
         Snowball snowball = player.getWorld().spawn(muzzle, Snowball.class);
         snowball.setShooter(player);
         snowball.setGravity(false);
@@ -361,9 +425,10 @@ public final class CustomItemListener implements Listener {
                 System.currentTimeMillis() + awpShotCooldownMillis());
         Location eye = player.getEyeLocation();
         Vector direction = eye.getDirection().normalize();
-        player.getWorld().playSound(eye, Sound.ENTITY_GENERIC_EXPLODE, 0.65F, 1.8F);
+        WeaponSound.AWP_SHOT.playAt(player, 1.0F);
         spawnMuzzle(player, eye.clone().add(direction.clone().multiply(0.55D)),
                 particle("awp.muzzle-particle", Particle.SMOKE));
+        applyViewKick(player, "awp");
         double range = config().getDouble("awp.range", 100.0D);
         RayTraceResult block = player.getWorld().rayTraceBlocks(eye, direction, range);
         double limit = block == null ? range : eye.toVector().distance(block.getHitPosition());
@@ -372,17 +437,86 @@ public final class CustomItemListener implements Listener {
                         && !isSameTeam(player, entity));
         if (hit != null && hit.getHitEntity() != null) {
             if (hit.getHitEntity() instanceof LivingEntity living) {
-                applyWeaponDamage(living, Math.max(0.0D, config().getDouble("awp.damage", 16.0D)), player);
+                boolean headshot = isHeadshot(living, eye.toVector(), direction, limit);
+                applyWeaponDamage(living, Math.max(0.0D, config().getDouble("awp.damage", 16.0D)), player, headshot);
                 Location hitLocation = hit.getHitPosition().toLocation(player.getWorld());
                 player.getWorld().spawnParticle(Particle.CRIT, hitLocation, 8, 0.15, 0.15, 0.15, 0);
+                showHitFeedback(player);
             }
         }
     }
 
-    /**
-     * Applies a Gaussian cone of the configured spread around the aim direction.
-     * The AK-47 config exposes {@code ak47.spread}; it was previously ignored.
-     */
+    private void showHitFeedback(Player attacker) {
+        attacker.sendActionBar(CC.translate("&cHit"));
+        attacker.playSound(attacker.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, 0.98F, 1.7F);
+    }
+
+    private void applyViewKick(Player player, String weaponKey) {
+        double pitch = config().getDouble(weaponKey + ".view-kick-pitch", weaponKey.equals("awp") ? 4.5D : 1.15D);
+        double yaw = config().getDouble(weaponKey + ".view-kick-yaw", weaponKey.equals("awp") ? 0.35D : 0.18D);
+        int recoveryTicks = Math.max(1, config().getInt(weaponKey + ".view-kick-recovery-ticks",
+                weaponKey.equals("awp") ? 12 : 8));
+        ViewKick kick = this.viewKicks.computeIfAbsent(player.getUniqueId(), ignored -> new ViewKick());
+        // Keep a small deterministic side-to-side component so the camera does
+        // not feel like a pure vertical elevator while still resembling CS2.
+        double side = (kick.shots++ & 1) == 0 ? yaw : -yaw;
+        double previousPitch = kick.remainingPitch;
+        double previousYaw = kick.remainingYaw;
+        kick.remainingPitch = Math.min(35.0D, previousPitch + pitch);
+        kick.remainingYaw = Math.max(-8.0D, Math.min(8.0D, previousYaw + side));
+        kick.recoveryTicks = Math.max(kick.recoveryTicks, recoveryTicks);
+
+        // Apply only the amount that was actually added after the safety cap.
+        // The existing camera position remains the base, so a new shot stacks
+        // on top of mouse movement and any kick that is still recovering.
+        double appliedPitch = kick.remainingPitch - previousPitch;
+        double appliedYaw = kick.remainingYaw - previousYaw;
+        player.setRotation(player.getYaw() + (float) appliedYaw,
+                player.getPitch() - (float) appliedPitch);
+    }
+
+    private void updateViewKick(Player player) {
+        ViewKick kick = this.viewKicks.get(player.getUniqueId());
+        if (kick == null || (kick.remainingPitch <= 0.001D && Math.abs(kick.remainingYaw) <= 0.001D)) {
+            this.viewKicks.remove(player.getUniqueId());
+            return;
+        }
+
+        int ticks = Math.max(1, kick.recoveryTicks--);
+        double recoveryPitch = kick.remainingPitch / ticks;
+        double recoveryYaw = kick.remainingYaw / ticks;
+        kick.remainingPitch -= recoveryPitch;
+        kick.remainingYaw -= recoveryYaw;
+
+        // Always modify the angle received this tick. The current player view
+        // is the base, including any mouse movement since the previous tick.
+        // Recovery therefore cannot overwrite or restore an old absolute view.
+        player.setRotation(player.getYaw() - (float) recoveryYaw,
+                player.getPitch() + (float) recoveryPitch);
+    }
+
+    private Vector applyAkRecoil(Location eye, int shotIndex) {
+        int patternIndex = Math.min(shotIndex, AK_RECOIL_PITCH.length - 1);
+        Location recoilAim = eye.clone();
+        recoilAim.setYaw(recoilAim.getYaw() + (float) AK_RECOIL_YAW[patternIndex]);
+        recoilAim.setPitch((float) Math.max(-89.9D, Math.min(89.9D,
+                recoilAim.getPitch() + AK_RECOIL_PITCH[patternIndex])));
+        return recoilAim.getDirection().normalize();
+    }
+
+    private boolean isMovingTooFastForAccurateAk(Player player) {
+        AttributeInstance movement = player.getAttribute(Attribute.MOVEMENT_SPEED);
+        if (movement == null) return false;
+        Vector velocity = player.getVelocity();
+        double horizontalSpeed = Math.sqrt(velocity.getX() * velocity.getX()
+                + velocity.getZ() * velocity.getZ());
+        // The default 0.1 movement attribute corresponds to roughly 0.21 blocks
+        // per tick while walking. Scale with effects and server-side modifiers.
+        double walkingSpeed = movement.getValue() * 2.1D;
+        return horizontalSpeed > walkingSpeed;
+    }
+
+    /** Adds a bounded random cone only while the player is moving too fast. */
     private Vector applySpread(Vector direction, double spread) {
         if (spread <= 0.0D) return direction;
         Vector right = direction.clone().crossProduct(new Vector(0.0D, 1.0D, 0.0D));
@@ -390,15 +524,80 @@ public final class CustomItemListener implements Listener {
         right.normalize();
         Vector up = right.clone().crossProduct(direction).normalize();
         java.util.concurrent.ThreadLocalRandom random = java.util.concurrent.ThreadLocalRandom.current();
+        double angle = random.nextDouble(Math.PI * 2.0D);
+        double magnitude = Math.sqrt(random.nextDouble()) * spread;
         return direction.clone()
-                .add(right.multiply(random.nextGaussian() * spread))
-                .add(up.multiply(random.nextGaussian() * spread))
+                .add(right.multiply(Math.cos(angle) * magnitude))
+                .add(up.multiply(Math.sin(angle) * magnitude))
                 .normalize();
     }
 
-    private void applyWeaponDamage(LivingEntity victim, double damage, Player attacker) {
+    private boolean isHeadshot(LivingEntity target, Vector start, Vector direction, double range) {
+        if (!(target instanceof Player victim) || direction.lengthSquared() < 1.0E-8D) return false;
+        BoundingBox body = victim.getBoundingBox();
+        RayTraceResult impact = body.rayTrace(start, direction, range);
+        if (impact == null) return false;
+        double headBottom = Math.max(body.getMinY() + body.getHeight() * 0.75D,
+                victim.getEyeLocation().getY() - 0.25D);
+        return impact.getHitPosition().getY() >= headBottom;
+    }
+
+    private static void queuePendingHeadshot(Player victim, Player attacker) {
+        victim.setMetadata(PENDING_HEADSHOT_METADATA, new FixedMetadataValue(AlleyPlugin.getInstance(),
+                new PendingHeadshot(attacker.getUniqueId(), victim.getLocation().clone())));
+    }
+
+    /** Consumes headshot feedback once an ordinary hit or a seamless death is accepted. */
+    public static void playPendingHeadshot(Player victim) {
+        PendingHeadshot pending = getPendingHeadshot(victim);
+        if (pending == null) return;
+        clearPendingHeadshot(victim);
+
+        Player attacker = Bukkit.getPlayer(pending.attackerId());
+        playHeadshotSound(victim, attacker, pending.impactLocation());
+    }
+
+    private static PendingHeadshot getPendingHeadshot(Player victim) {
+        for (MetadataValue metadata : victim.getMetadata(PENDING_HEADSHOT_METADATA)) {
+            if (metadata.value() instanceof PendingHeadshot pending) {
+                return pending;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isPendingHeadshotAttacker(Entity damager, PendingHeadshot pending) {
+        if (damager instanceof Player directPlayer) {
+            return pending.attackerId().equals(directPlayer.getUniqueId());
+        }
+        if (damager instanceof Projectile projectile && projectile.getShooter() instanceof Player shooter) {
+            return pending.attackerId().equals(shooter.getUniqueId());
+        }
+        return false;
+    }
+
+    private static void clearPendingHeadshot(Player victim) {
+        victim.removeMetadata(PENDING_HEADSHOT_METADATA, AlleyPlugin.getInstance());
+    }
+
+    private static void playHeadshotSound(Player victim, Player attacker, Location impact) {
+        WeaponSound.HEADSHOT.playFor(victim, 1.0F);
+        if (attacker != null && !attacker.equals(victim)) WeaponSound.HEADSHOT.playFor(attacker, 0.8F);
+
+        double rangeSquared = HEADSHOT_SOUND_RANGE * HEADSHOT_SOUND_RANGE;
+        for (Player nearby : impact.getWorld().getNearbyPlayers(impact, HEADSHOT_SOUND_RANGE)) {
+            if (nearby.equals(victim) || (attacker != null && nearby.equals(attacker))) continue;
+            double distanceSquared = nearby.getLocation().distanceSquared(impact);
+            if (distanceSquared >= rangeSquared) continue;
+            float volume = (float) (1.0D - Math.sqrt(distanceSquared) / HEADSHOT_SOUND_RANGE);
+            WeaponSound.HEADSHOT.playFor(nearby, volume);
+        }
+    }
+
+    private void applyWeaponDamage(LivingEntity victim, double damage, Player attacker, boolean headshot) {
         if (!Bukkit.isPrimaryThread()) {
-            Bukkit.getScheduler().runTask(AlleyPlugin.getInstance(), () -> applyWeaponDamage(victim, damage, attacker));
+            Bukkit.getScheduler().runTask(AlleyPlugin.getInstance(),
+                    () -> applyWeaponDamage(victim, damage, attacker, headshot));
             return;
         }
         if (!victim.isValid() || victim.isDead()) return;
@@ -422,12 +621,14 @@ public final class CustomItemListener implements Listener {
         victim.setMetadata("alley_weapon_no_kb",
                 new org.bukkit.metadata.FixedMetadataValue(AlleyPlugin.getInstance(), true));
         weaponNoKnockback.add(victim.getUniqueId());
+        if (headshot && victim instanceof Player victimPlayer) queuePendingHeadshot(victimPlayer, attacker);
         try {
             victim.setNoDamageTicks(0);
             victim.damage(damage, attacker);
         } finally {
             victim.removeMetadata("alley_weapon_no_kb", AlleyPlugin.getInstance());
             weaponNoKnockback.remove(victim.getUniqueId());
+            if (headshot && victim instanceof Player victimPlayer) clearPendingHeadshot(victimPlayer);
         }
         // A lethal hit may already have moved the victim into respawn/spectating.
         // Restore motion only within the same life which received this bullet.
@@ -442,6 +643,7 @@ public final class CustomItemListener implements Listener {
     }
 
     private void reload(Player player) {
+        if (isReloading(player)) return;
         ItemService items = AlleyPlugin.getInstance().getService(ItemService.class);
         ItemStack weapon = player.getInventory().getItemInMainHand();
         CustomItemType type = items.getCustomItemType(weapon);
@@ -454,28 +656,31 @@ public final class CustomItemListener implements Listener {
         }
         long duration = config().getLong((type == CustomItemType.AK47 ? "ak47" : "awp") + ".reload-ticks", 40);
         stopAutomaticFire(player);
+        clearScope(player);
+        stopPickSound(player, type);
         player.sendActionBar(CC.translate("&eReloading..."));
-        player.playSound(player.getLocation(), Sound.BLOCK_IRON_TRAPDOOR_OPEN, 0.8F, 1.2F);
         long endAt = System.currentTimeMillis() + duration * 50L;
         int originalDamage = getDamage(weapon);
         ReloadState state = new ReloadState(endAt, type, player.getInventory().getHeldItemSlot(), ammo, originalDamage);
         this.reloads.put(player.getUniqueId(), state);
         setDamage(weapon, weapon.getType().getMaxDurability() - 1);
+        reloadSound(type).playBroadcast(player, 1.0F);
         BukkitTask task = Bukkit.getScheduler().runTaskLater(AlleyPlugin.getInstance(), () -> {
-            if (!player.isOnline()) return;
-            ReloadState current = reloads.remove(player.getUniqueId());
-            if (current == null || current.type != type) return;
-            if (current.animation != null) current.animation.cancel();
+            if (this.reloads.get(player.getUniqueId()) != state) return;
             // A hotbar change should have cancelled the state already.  Keep
             // this guard as a last line of defence so a delayed task can never
             // refill a different weapon that happens to be in the inventory.
-            ItemStack reloadedWeapon = player.getInventory().getItem(current.slot);
-            if (items.getCustomItemType(reloadedWeapon) != type) {
-                restoreReloadSnapshot(player, current, items);
+            ItemStack reloadedWeapon = player.getInventory().getItem(state.slot);
+            if (!player.isOnline() || player.getInventory().getHeldItemSlot() != state.slot
+                    || items.getCustomItemType(reloadedWeapon) != type) {
+                cancelReload(player);
                 return;
             }
+            this.reloads.remove(player.getUniqueId());
+            state.animation.cancel();
+            reloadSound(type).stopBroadcast(player);
             items.setAmmo(reloadedWeapon, magazine);
-            player.playSound(player.getLocation(), Sound.BLOCK_IRON_TRAPDOOR_CLOSE, 0.8F, 1.0F);
+            player.getInventory().setItem(state.slot, reloadedWeapon);
             player.swingMainHand();
         }, duration);
         state.task = task;
@@ -488,11 +693,16 @@ public final class CustomItemListener implements Listener {
         state.animation = animation;
     }
 
+    private static WeaponSound reloadSound(CustomItemType type) {
+        return type == CustomItemType.AK47 ? WeaponSound.AK47_RELOAD : WeaponSound.AWP_RELOAD;
+    }
+
     private void restoreReloadSnapshot(Player player, ReloadState state, ItemService items) {
         ItemStack weapon = player.getInventory().getItem(state.slot);
         if (items.getCustomItemType(weapon) == state.type) {
             items.setAmmo(weapon, state.originalAmmo);
             setDamage(weapon, state.originalDamage);
+            player.getInventory().setItem(state.slot, weapon);
         }
     }
 
@@ -503,8 +713,9 @@ public final class CustomItemListener implements Listener {
     private void setReloadProgress(Player player, ReloadState state) {
         ItemStack weapon = player.getInventory().getItem(state.slot);
         ItemService items = AlleyPlugin.getInstance().getService(ItemService.class);
-        if (items.getCustomItemType(weapon) != state.type) {
-            cancelReload(player, true);
+        if (player.getInventory().getHeldItemSlot() != state.slot
+                || items.getCustomItemType(weapon) != state.type) {
+            cancelReload(player);
             return;
         }
         long duration = Math.max(1L, state.endAt - state.startAt);
@@ -629,24 +840,19 @@ public final class CustomItemListener implements Listener {
         });
     }
 
-    private void cancelReload(Player player, boolean notify) {
+    private void cancelReload(Player player) {
         ReloadState state = this.reloads.remove(player.getUniqueId());
         if (state == null) return;
         if (state.task != null) state.task.cancel();
         if (state.animation != null) state.animation.cancel();
+        reloadSound(state.type).stopBroadcast(player);
         ItemService items = AlleyPlugin.getInstance().getService(ItemService.class);
-        ItemStack weapon = player.getInventory().getItem(state.slot);
-        if (items.getCustomItemType(weapon) == state.type) {
-            items.setAmmo(weapon, state.originalAmmo);
-            setDamage(weapon, state.originalDamage);
-        }
-        if (notify && player.isOnline()) {
-            player.playSound(player.getLocation(), Sound.BLOCK_IRON_TRAPDOOR_CLOSE, 0.5F, 0.8F);
-        }
+        restoreReloadSnapshot(player, state, items);
     }
 
     private void clearScope(Player player) {
         if (this.scoped.remove(player.getUniqueId())) {
+            WeaponSound.AWP_SNIPESCOPE.stopBroadcast(player);
             removeScopeVisual(player);
         }
     }
@@ -654,7 +860,8 @@ public final class CustomItemListener implements Listener {
     private void applyScopeVisual(Player player) {
         // Pumpkin in the helmet slot renders the pumpkinblur overlay, which the
         // resource pack replaces with the vanilla telescope scope lens.
-        this.scopedHelmet.put(player.getUniqueId(), player.getInventory().getHelmet());
+        ItemStack helmet = player.getInventory().getHelmet();
+        if (helmet != null) this.scopedHelmet.put(player.getUniqueId(), helmet);
         player.getInventory().setHelmet(new ItemStack(Material.CARVED_PUMPKIN));
         setScopeFov(player, true);
     }
@@ -662,7 +869,10 @@ public final class CustomItemListener implements Listener {
     private void removeScopeVisual(Player player) {
         UUID id = player.getUniqueId();
         ItemStack backup = this.scopedHelmet.remove(id);
-        player.getInventory().setHelmet(backup == null ? new ItemStack(Material.AIR) : backup);
+        ItemStack helmet = player.getInventory().getHelmet();
+        if (helmet != null && helmet.getType() == Material.CARVED_PUMPKIN) {
+            player.getInventory().setHelmet(backup);
+        }
         setScopeFov(player, false);
     }
 
@@ -674,9 +884,21 @@ public final class CustomItemListener implements Listener {
      * {@link #updateAwpSlowness(Player, ItemService)}.
      */
     private void setScopeFov(Player player, boolean scoped) {
-        // The pumpkin overlay supplies the scope visual. Do not modify walk
-        // speed or the movement attribute: the former negative walk-speed
-        // calibration made the client unable to move after right-clicking.
+        AttributeInstance movement = player.getAttribute(Attribute.MOVEMENT_SPEED);
+        if (movement == null) return;
+
+        AttributeModifier existing = movement.getModifier(this.scopeZoomModifierKey);
+        if (existing != null) movement.removeModifier(existing);
+        if (!scoped) return;
+
+        // Minecraft derives FOV from movement speed. Slowness II contributes a
+        // 0.70 multiplier, so this transient modifier reaches the configured
+        // narrow scope FOV without changing the player's base walk speed.
+        double targetFov = Math.max(6.0D, Math.min(70.0D,
+                config().getDouble("awp.scope-fov", 12.0D)));
+        double speedMultiplier = targetFov / (70.0D * 0.70D);
+        movement.addTransientModifier(new AttributeModifier(this.scopeZoomModifierKey,
+                speedMultiplier - 1.0D, AttributeModifier.Operation.MULTIPLY_SCALAR_1));
     }
 
     /**
@@ -688,19 +910,7 @@ public final class CustomItemListener implements Listener {
         UUID id = player.getUniqueId();
         boolean holding = items.getCustomItemType(player.getInventory().getItemInMainHand()) == CustomItemType.AWP;
         if (!holding) {
-            // The scope state must not survive an inventory reset (death, match end,
-            // loadout swap): otherwise the next AWP would apply scoped Slowness II
-            // and keep a stale pumpkin-helmet backup. Only restore the saved helmet
-            // when the scope pumpkin is still worn, so a later match's armour is safe.
-            if (this.scoped.remove(id)) {
-                ItemStack backup = this.scopedHelmet.remove(id);
-                ItemStack helmet = player.getInventory().getHelmet();
-                if (helmet != null && helmet.getType() == Material.CARVED_PUMPKIN) {
-                    player.getInventory().setHelmet(backup == null
-                            ? new ItemStack(Material.AIR) : backup);
-                }
-                setScopeFov(player, false);
-            }
+            clearScope(player);
             if (awpSlowed.remove(id)) {
                 player.removePotionEffect(PotionEffectType.SLOWNESS);
                 PotionEffect previous = displacedSlowness.remove(id);
@@ -755,15 +965,15 @@ public final class CustomItemListener implements Listener {
         CustomItemType type = items.getCustomItemType(player.getInventory().getItemInMainHand());
         boolean holdingWeapon = type == CustomItemType.AK47 || type == CustomItemType.AWP;
         if (!holdingWeapon) {
-            this.weaponEquipped.remove(player.getUniqueId());
-            this.weaponReadyAt.remove(player.getUniqueId());
+            clearEquippedWeapon(player);
             restoreExperienceHud(player);
             return;
         }
 
         long now = System.currentTimeMillis();
-        if (this.weaponEquipped.add(player.getUniqueId())) {
-            this.weaponReadyAt.put(player.getUniqueId(), now + weaponSwitchDelayMillis(type));
+        if (this.weaponEquipped.get(player.getUniqueId()) != type) {
+            clearEquippedWeapon(player);
+            equipWeapon(player, type);
         }
         long readyAt = this.weaponReadyAt.getOrDefault(player.getUniqueId(), 0L);
         if (readyAt <= now) this.weaponReadyAt.remove(player.getUniqueId());
@@ -783,6 +993,27 @@ public final class CustomItemListener implements Listener {
                 (until - now) / (double) Math.max(1L, duration)));
         this.experienceHudOverride.add(player.getUniqueId());
         player.sendExperienceChange(progress, player.getLevel());
+    }
+
+    private void equipWeapon(Player player, CustomItemType type) {
+        this.weaponEquipped.put(player.getUniqueId(), type);
+        this.weaponReadyAt.put(player.getUniqueId(), System.currentTimeMillis() + weaponSwitchDelayMillis(type));
+        pickSound(type).playBroadcast(player, 1.0F);
+    }
+
+    private void clearEquippedWeapon(Player player) {
+        UUID id = player.getUniqueId();
+        CustomItemType previous = this.weaponEquipped.remove(id);
+        if (previous != null) stopPickSound(player, previous);
+        this.weaponReadyAt.remove(id);
+    }
+
+    private static void stopPickSound(Player player, CustomItemType type) {
+        pickSound(type).stopBroadcast(player);
+    }
+
+    private static WeaponSound pickSound(CustomItemType type) {
+        return type == CustomItemType.AK47 ? WeaponSound.AK47_PICK : WeaponSound.AWP_PICK;
     }
 
     private void restoreExperienceHud(Player player) {

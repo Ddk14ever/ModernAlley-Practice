@@ -21,6 +21,8 @@ public interface EventService extends Service {
 
     void handleMatchEnd(Match match);
 
+    void handleMatchStartFailure(Match match, String reason);
+
     void handleDisconnect(Player player);
 
     HostedEvent getEvent(int numericId);

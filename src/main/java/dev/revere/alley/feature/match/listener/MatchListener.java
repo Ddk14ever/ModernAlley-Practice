@@ -12,6 +12,7 @@ import dev.revere.alley.feature.arena.ArenaType;
 import dev.revere.alley.feature.arena.internal.types.StandAloneArena;
 import dev.revere.alley.feature.bot.BotService;
 import dev.revere.alley.feature.bot.match.BotMatchSession;
+import dev.revere.alley.feature.item.listener.CustomItemListener;
 import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.feature.knockback.KnockbackManager;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingDenyMovementImpl;
@@ -118,8 +119,8 @@ public class MatchListener implements Listener {
                     if (match.getArena().getType() != ArenaType.STANDALONE) return;
                     if (profile.getState() != ProfileState.PLAYING) return;
 
-                    if (match.getKit().isSettingEnabled(KitSettingStickFight.class)) {
-                        RoundsMatch roundsMatch = (RoundsMatch) match;
+                    if (match instanceof RoundsMatch roundsMatch
+                            && match.getKit().isSettingEnabled(KitSettingStickFight.class)) {
                         eliminateMatchPlayer(player, roundsMatch, EntityDamageEvent.DamageCause.VOID);
                         return;
                     }
@@ -246,6 +247,7 @@ public class MatchListener implements Listener {
         }
         if (event instanceof EntityDamageByEntityEvent attack) MatchDamageListener.recordCombatHit(match, attack);
 
+        CustomItemListener.playPendingHeadshot(player);
         // Cancel the lethal hit so health never reaches zero, and leave the next hit
         // immediately acceptable for respawn-window kits (stale i-frames must not
         // swallow the first attack after teleporting back to spawn).
@@ -274,8 +276,8 @@ public class MatchListener implements Listener {
      * Fires a synthetic PlayerDeathEvent so every existing death listener runs without
      * the player actually dying, then restores health and clears the dead-state entries.
      */
-    private void dispatchSyntheticDeath(Player player, DamageSource damageSource,
-                                        EntityDamageEvent.DamageCause cause) {
+    public static void dispatchSyntheticDeath(Player player, DamageSource damageSource,
+                                              EntityDamageEvent.DamageCause cause) {
         Profile deathProfile = AlleyPlugin.getInstance().getService(ProfileService.class)
                 .getProfile(player.getUniqueId());
         if (deathProfile != null && deathProfile.getMatch() != null) {
@@ -350,19 +352,20 @@ public class MatchListener implements Listener {
         profile.getMatch().handleDeathItemDrop(player, event);
 
         EntityDamageEvent.DamageCause cause = player.getLastDamageCause() != null ? player.getLastDamageCause().getCause() : EntityDamageEvent.DamageCause.CUSTOM;
-        // Use the Entity overload so a dying bot (registered under entitySessions only) resolves
-        // to its session as well. Using the Player overload made bot deaths fall through to the
-        // regular match death path (Match#handleDeath -> handleRoundEnd), publishing a second,
-        // conflicting match result alongside the NPCDeathEvent path.
-        // 使用Entity重载，让死亡的bot（仅注册在entitySessions中）也能解析到其会话。
-        // 使用Player重载会使bot死亡落入常规比赛死亡路径（Match#handleDeath -> handleRoundEnd），
-        // 与NPCDeathEvent路径一起发布第二次结果，导致比赛结果重复且胜败者不一致。
         if (botSession != null) {
-            botSession.handleNaturalDeath(player);
-            if (player.getUniqueId().equals(botSession.getPlayerId())) {
-                AlleyPlugin.getInstance().getServer().getScheduler().runTaskLater(
-                        AlleyPlugin.getInstance(), player.spigot()::respawn, 1L);
+            if (player.getHealth() <= 0.0D) {
+                if (botSession.shouldKeepBotAliveAfterDeath(player)) {
+                    // Native respawn can replace the ServerPlayer held by the bot AI.
+                    event.setReviveHealth(player.getMaxHealth());
+                    event.setCancelled(true);
+                } else if (!nativeBot) {
+                    AlleyPlugin.getInstance().getServer().getScheduler().runTaskLater(
+                            AlleyPlugin.getInstance(), () -> {
+                                if (player.isDead()) player.spigot().respawn();
+                            }, 1L);
+                }
             }
+            botSession.handleNaturalDeath(player, cause);
             return;
         }
 
@@ -617,6 +620,7 @@ public class MatchListener implements Listener {
         MatchGamePlayer gamePlayer = match.getFromAllGamePlayers(player);
         if (gamePlayer == null || gamePlayer.isDead() || gamePlayer.isEliminated()) return true;
 
+        CustomItemListener.playPendingHeadshot(player);
         match.playDeathFeedback(player, source);
         player.setHealth(player.getMaxHealth());
         player.setVelocity(new org.bukkit.util.Vector());

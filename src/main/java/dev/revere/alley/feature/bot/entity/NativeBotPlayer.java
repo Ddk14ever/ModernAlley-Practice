@@ -378,13 +378,18 @@ public final class NativeBotPlayer {
             return;
         }
 
+        // Build the same independent forward and sideways key inputs a client
+        // sends. Vanilla normalizes their combined vector once, so W+A keeps
+        // the same total acceleration as W instead of adding two full speeds.
         Vector forward = delta.multiply(1.0D / distance);
-        if (distance < minimumDistance) forward.multiply(-0.55D);
-        Vector side = new Vector(-forward.getZ(), 0.0D, forward.getX()).multiply(strafe);
+        double forwardScale = Math.max(0.0D, Math.min(1.0D, speed));
+        if (distance < minimumDistance) forward.multiply(-forwardScale);
+        else forward.multiply(forwardScale);
+        double strafeScale = Math.max(-1.0D, Math.min(1.0D, strafe));
+        Vector side = new Vector(-delta.getZ() / distance, 0.0D, delta.getX() / distance)
+                .multiply(strafeScale);
         Vector horizontal = forward.add(side);
         if (horizontal.lengthSquared() > 1.0D) horizontal.normalize();
-
-        horizontal.multiply(Math.max(0.0D, Math.min(1.0D, speed)));
         double yaw = Math.toRadians(player.getYaw());
         double sin = Math.sin(yaw);
         double cos = Math.cos(yaw);

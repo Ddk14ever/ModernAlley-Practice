@@ -13,6 +13,9 @@ import dev.revere.alley.feature.arena.Arena;
 import dev.revere.alley.feature.arena.ArenaService;
 import dev.revere.alley.feature.arena.internal.types.StandAloneArena;
 import dev.revere.alley.feature.kit.Kit;
+import dev.revere.alley.feature.kit.KitService;
+import dev.revere.alley.feature.event.EventService;
+import dev.revere.alley.feature.event.skywars.SkyWarsLoot;
 import dev.revere.alley.feature.kit.setting.KitSetting;
 import dev.revere.alley.feature.kit.setting.types.mode.*;
 import dev.revere.alley.feature.match.Match;
@@ -35,6 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * @author Remi Ddk1
@@ -92,6 +96,9 @@ public class MatchServiceImpl implements MatchService {
         this.legacyCombatService.start();
         AlleyPlugin.getInstance().getServer().getPluginManager()
                 .registerEvents(new LegacyCombatListener(this.legacyCombatService), AlleyPlugin.getInstance());
+        AlleyPlugin.getInstance().getServer().getPluginManager()
+                .registerEvents(new dev.revere.alley.feature.match.listener.types.FunctionalBlockSupplyListener(this.profileService),
+                        AlleyPlugin.getInstance());
         AlleyPlugin.getInstance().getServer().getPluginManager()
                 .registerEvents(new dev.revere.alley.feature.match.listener.types.GomokuListener(this.profileService),
                         AlleyPlugin.getInstance());
@@ -364,14 +371,16 @@ public class MatchServiceImpl implements MatchService {
             }
         }));
 
-        standalone.getSpawnReadyFuture().whenComplete((ignored, throwable) ->
+        SkyWarsLoot.ResourceKits resources = getSkyWarsResources(match);
+        CompletableFuture<Void> ready = resources == null ? standalone.getSpawnReadyFuture()
+                : CompletableFuture.allOf(standalone.getSpawnReadyFuture(), standalone.getFullPasteFuture());
+        ready.whenComplete((ignored, throwable) ->
                 Bukkit.getScheduler().runTask(AlleyPlugin.getInstance(), () -> {
+                    if (!this.matches.contains(match)) return;
                     if (throwable != null) {
                         Logger.logException("Failed to prepare standalone arena " + standalone.getName(),
                                 throwable instanceof Exception exception ? exception : new Exception(throwable));
-                        this.removeMatch(match);
-                        clearReservedProfiles(match);
-                        AlleyPlugin.getInstance().getService(ArenaService.class).deleteTemporaryArena(standalone);
+                        abortPreparedMatch(match, standalone, "Failed to prepare the arena");
                         return;
                     }
 
@@ -379,17 +388,51 @@ public class MatchServiceImpl implements MatchService {
                             .flatMap(participant -> participant.getPlayers().stream())
                             .allMatch(gamePlayer -> {
                                 Player player = gamePlayer.getTeamPlayer();
-                                return player != null && player.isOnline();
+                                Profile profile = this.profileService.getProfile(gamePlayer.getUuid());
+                                return player != null && player.isOnline()
+                                        && profile != null && profile.getMatch() == match;
                             });
                     if (!playersReady) {
-                        this.removeMatch(match);
-                        clearReservedProfiles(match);
-                        AlleyPlugin.getInstance().getService(ArenaService.class).deleteTemporaryArena(standalone);
+                        abortPreparedMatch(match, standalone, "A player left before the match started");
                         return;
                     }
 
+                    if (resources != null) {
+                        try {
+                            if (SkyWarsLoot.populateAllChests(standalone, resources.normal(), resources.premium()) == 0) {
+                                abortPreparedMatch(match, standalone, "SkyWars requires valid resource kits and chests in the arena");
+                                return;
+                            }
+                        } catch (Exception exception) {
+                            Logger.logException("Failed to populate SkyWars chests in " + standalone.getName(), exception);
+                            abortPreparedMatch(match, standalone, "Failed to populate SkyWars chests");
+                            return;
+                        }
+                    }
                     match.startMatch();
                 }));
+    }
+
+    private SkyWarsLoot.ResourceKits getSkyWarsResources(Match match) {
+        if (match instanceof SkyWarsMatch skyWarsMatch) {
+            return new SkyWarsLoot.ResourceKits(skyWarsMatch.getResourceKit(), skyWarsMatch.getPremiumResourceKit());
+        }
+        if (match.getArena() instanceof StandAloneArena standalone && standalone.isSkyWarsArena()
+                && SkyWarsLoot.hasResourceKitConfiguration(match.getKit())) {
+            return SkyWarsLoot.resolveResourceKits(match.getKit(),
+                    AlleyPlugin.getInstance().getService(KitService.class));
+        }
+        return null;
+    }
+
+    private void abortPreparedMatch(Match match, StandAloneArena arena, String reason) {
+        this.removeMatch(match);
+        clearReservedProfiles(match);
+        match.sendMessage(org.bukkit.ChatColor.RED + reason);
+        AlleyPlugin.getInstance().getService(ArenaService.class).deleteTemporaryArena(arena);
+        if (match instanceof SkyWarsMatch) {
+            AlleyPlugin.getInstance().getService(EventService.class).handleMatchStartFailure(match, reason);
+        }
     }
 
     private void clearReservedProfiles(Match match) {

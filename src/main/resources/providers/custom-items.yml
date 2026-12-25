@@ -17,9 +17,9 @@ ak47:
     - "&8Use the off-hand swap key as reload."
   magazine-size: 30
   shots-per-second: 10.0
-  damage: 10.0
-  projectile-speed: 3.0
-  spread: 0.03
+  damage: 12.0
+  projectile-speed: 4.0
+  spread: 0.02
   reload-ticks: 36
   switch-ticks: 20
   attack-speed: 0.833333
@@ -40,16 +40,16 @@ awp:
     - "&8Right-click to scope."
     - "&8Left-click to fire one shot (scoped or unscoped)."
   magazine-size: 5
-  damage: 30.0
+  damage: 40.0
   # Unused: the AWP is hitscan (ray-traced), so projectile speed does not apply.
-  projectile-speed: 8.0
+  projectile-speed: 10.0
   reload-ticks: 50
   switch-ticks: 20
   shot-cooldown-ticks: 24
   attack-speed: 0.833333
   # Retained for configuration compatibility. Scope visual/movement behavior
   # is controlled by the pumpkin overlay and Slowness II.
-  scope-fov: 20
+  scope-fov: 12
 
 grappling-hook:
   # Uses the vanilla fishing-rod model. The persistent id makes only this rod
@@ -60,8 +60,8 @@ grappling-hook:
     - "&8右键抛出钩子。"
     - "&8再次右键收回并向钩子方向加速。"
   # Final speed = base-speed + hook-distance * distance-speed.
-  base-speed: 0.4
-  distance-speed: 0.5
-  max-speed: 1.0
+  base-speed: 0.7
+  distance-speed: 0.6
+  max-speed: 2.0
   min-distance: 3.0
-  max-lifetime-ticks: 200
+  max-lifetime-ticks: 100

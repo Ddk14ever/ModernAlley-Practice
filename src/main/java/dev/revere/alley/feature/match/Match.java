@@ -386,8 +386,7 @@ public abstract class Match {
 
                 Player player = gamePlayer.getTeamPlayer();
                 if (player != null) {
-                    player.setLevel(0);
-                    player.setExp(0.0F);
+                    player.sendExperienceChange(player.getExp(), player.getLevel());
                 }
             }
         }
@@ -738,7 +737,7 @@ public abstract class Match {
      */
     protected org.bukkit.inventory.ItemStack createPlayAgainItem(String botDifficultyId) {
         return dev.revere.alley.feature.match.utility.MatchUtility.createPlayAgainItem(
-                this.getKit(), botDifficultyId);
+                this.getKit(), botDifficultyId, this.isRanked());
     }
 
     /**
@@ -1540,9 +1539,18 @@ public abstract class Match {
         snapshot.setRating(this.matchRatingResult == null ? null
                 : this.matchRatingResult.getPlayerRatings().get(gamePlayer.getUuid()));
         if (this.supportsMatchRating()) gamePlayer.setRatingSnapshot(snapshot);
-        if (gamePlayer.isDisconnected() || this.snapshots.stream()
-                .anyMatch(existing -> existing.getUuid().equals(player.getUniqueId()))) {
+        if (gamePlayer.isDisconnected()) {
             return;
+        }
+
+        Snapshot existingSnapshot = this.snapshots.stream()
+                .filter(existing -> existing.getUuid().equals(player.getUniqueId()))
+                .findFirst().orElse(null);
+        if (existingSnapshot != null) {
+            if (!this.getKit().isSettingEnabled(KitSettingLives.class)) return;
+            // Lives matches create a snapshot on each death and round end. Keep
+            // only the latest one so a prior death cannot leave health at 0.
+            this.snapshots.remove(existingSnapshot);
         }
 
         GameParticipant<MatchGamePlayer> opponent = this.getOpponent(player);

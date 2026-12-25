@@ -235,7 +235,7 @@ public class MatchUtility {
      * 返回大厅补发（第4格）共用。
      */
     public ItemStack createPlayAgainItem(Kit kit) {
-        return createPlayAgainItem(kit, null);
+        return createPlayAgainItem(kit, null, false);
     }
 
     /**
@@ -244,6 +244,10 @@ public class MatchUtility {
      * difficulty instead of queueing for an unranked match.
      */
     public ItemStack createPlayAgainItem(Kit kit, String botDifficultyId) {
+        return createPlayAgainItem(kit, botDifficultyId, false);
+    }
+
+    public ItemStack createPlayAgainItem(Kit kit, String botDifficultyId, boolean ranked) {
         if (kit == null) return null;
 
         ItemStack paper = new ItemStack(Material.PAPER);
@@ -253,6 +257,7 @@ public class MatchUtility {
         boolean botRematch = botDifficultyId != null && !botDifficultyId.isBlank();
         lore.add(CC.translate(botRematch
                 ? "&7Right-click to fight the same Bot again."
+                : ranked ? "&7Right-click to join the same ranked queue again."
                 : "&7Right-click to join the same queue again."));
         lore.add(CC.translate("&7Kit: &f" + kit.getDisplayName()));
         if (botRematch) {
@@ -263,6 +268,10 @@ public class MatchUtility {
                 new NamespacedKey(plugin, PlayAgainListener.KIT_KEY),
                 PersistentDataType.STRING,
                 kit.getName());
+        meta.getPersistentDataContainer().set(
+                new NamespacedKey(plugin, PlayAgainListener.RANKED_KEY),
+                PersistentDataType.BYTE,
+                ranked ? (byte) 1 : (byte) 0);
         if (botRematch) {
             meta.getPersistentDataContainer().set(
                     new NamespacedKey(plugin, PlayAgainListener.BOT_KEY),

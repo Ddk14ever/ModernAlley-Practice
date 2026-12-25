@@ -6,15 +6,15 @@ rating-elo:
   # Enable the rating-based algorithm for ranked 1v1 matches with a valid match rating.
   # Disabled or unrated matches use Alley's existing Elo calculator.
   enabled: false
-  k-factor: 24.0
+  k-factor: 30.0
   expectation-divisor: 400.0
   # Rating weight grows linearly with confidence. The remaining weight belongs to the win/loss result.
-  minimum-rating-weight: 0.45
-  maximum-rating-weight: 0.70
+  minimum-rating-weight: 0.75
+  maximum-rating-weight: 0.90
   # Both players' accepted melee and bow hits combined. At this count confidence reaches 1.
   full-confidence-hits: 40.0
   # Caps each player's absolute Elo change before symmetric rounding. Zero disables Elo movement.
-  maximum-change: 30
+  maximum-change: 35
 
 crafting-operations:
   blocked-items: [ ]

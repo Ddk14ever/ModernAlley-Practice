@@ -38,12 +38,18 @@ public class SpectatorStrategyImpl implements NametagStrategy {
             return null;
         }
 
+        if (!match.isTeamMatch()) {
+            ChatColor playerColor = match instanceof dev.revere.alley.feature.match.internal.types.FFAMatch
+                    ? ChatColor.RED : ChatColor.GREEN;
+            return new NametagView(playerColor.toString(), "");
+        }
+
         List<? extends GameParticipant<?>> participantsInMatch = match.getParticipants();
 
         int teamIndex = participantsInMatch.indexOf(targetParticipant);
 
         if (teamIndex == 0) {
-            return new NametagView(CC.translate(ChatColor.BLUE.toString()), "");
+            return new NametagView(CC.translate(ChatColor.GREEN.toString()), "");
         } else if (teamIndex == 1) {
             return new NametagView(CC.translate(ChatColor.RED.toString()), "");
         }

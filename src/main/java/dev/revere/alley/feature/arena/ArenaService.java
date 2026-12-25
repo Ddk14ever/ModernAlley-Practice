@@ -64,6 +64,9 @@ public interface ArenaService extends Service {
      */
     Arena getRandomArena(Kit kit);
 
+    /** Eligible arena templates for player duels and matchmaking. */
+    List<Arena> getMatchArenaTemplates(Kit kit);
+
     /**
      * Returns whether an enabled, dedicated SkyWars arena has been configured for the kit.
      */

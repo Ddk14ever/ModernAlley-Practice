@@ -34,6 +34,7 @@ public class PlayAgainListener implements Listener {
     public static final String KIT_KEY = "play_again_kit";
     /** Present only on papers handed out by a Bot match: id of the Bot difficulty. */
     public static final String BOT_KEY = "play_again_bot";
+    public static final String RANKED_KEY = "play_again_ranked";
 
     /**
      * Players who requested Play Again while their match was still ending. The actual
@@ -89,8 +90,10 @@ public class PlayAgainListener implements Listener {
 
         String botDifficulty = item.getItemMeta().getPersistentDataContainer().get(
                 new NamespacedKey(AlleyPlugin.getInstance(), BOT_KEY), PersistentDataType.STRING);
+        boolean ranked = item.getItemMeta().getPersistentDataContainer().getOrDefault(
+                new NamespacedKey(AlleyPlugin.getInstance(), RANKED_KEY), PersistentDataType.BYTE, (byte) 0) != 0;
         boolean handled = botDifficulty == null || botDifficulty.isBlank()
-                ? queueForPlayAgain(player, kit)
+                ? queueForPlayAgain(player, kit, ranked)
                 : queueForBotRematch(player, kit, botDifficulty);
         if (handled) {
             item.setAmount(0);
@@ -163,15 +166,21 @@ public class PlayAgainListener implements Listener {
      * and state reset settle before matchmaking begins.
      */
     public static boolean queueForPlayAgain(Player player, Kit kit) {
+        return queueForPlayAgain(player, kit, false);
+    }
+
+    public static boolean queueForPlayAgain(Player player, Kit kit, boolean ranked) {
         if (player == null || kit == null) return false;
 
         Queue queue = AlleyPlugin.getInstance().getService(QueueService.class).getQueues().stream()
                 .filter(candidate -> candidate.getKit().getName().equals(kit.getName())
-                        && !candidate.isRanked() && !candidate.isDuos())
+                        && candidate.isRanked() == ranked && !candidate.isDuos())
                 .findFirst()
                 .orElse(null);
         if (queue == null) {
-            player.sendMessage(CC.translate("&cThat queue is no longer available."));
+            player.sendMessage(CC.translate(ranked
+                    ? "&cThat ranked queue is no longer available."
+                    : "&cThat queue is no longer available."));
             return false;
         }
 
@@ -179,6 +188,10 @@ public class PlayAgainListener implements Listener {
         Profile playerProfile = profileService.getProfile(player.getUniqueId());
         if (playerProfile == null) {
             player.sendMessage(CC.translate("&cYou cannot use Play Again right now."));
+            return false;
+        }
+        if (ranked && playerProfile.getProfileData().isRankedBanned()) {
+            player.sendMessage(CC.translate("&cYou are currently banned from ranked queues."));
             return false;
         }
 
@@ -223,7 +236,10 @@ public class PlayAgainListener implements Listener {
             player.setAllowFlight(false);
             player.setFlying(false);
             AlleyPlugin.getInstance().getService(SpawnService.class).teleportToSpawn(player);
-            queue.addPlayer(player, 0);
+            int elo = ranked
+                    ? currentProfile.getProfileData().getRankedKitData().get(kit.getName()).getElo()
+                    : 0;
+            queue.addPlayer(player, elo);
         }, 2L);
         return true;
     }

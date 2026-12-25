@@ -53,6 +53,8 @@ public enum GlobalMessagesLocaleImpl implements LocaleEntry {
     ARENA_DELETED("messages/global-messages.yml", "arena.command.deleted", "&cSuccessfully deleted the arena named &6{arena-name}&c!"),
     ARENA_SAVED("messages/global-messages.yml", "arena.command.saved", "&aSuccessfully saved the arena &6{arena-name}&a!"),
     ARENA_SAVED_ALL("messages/global-messages.yml", "arena.command.saved-all", "&aSuccessfully saved all arenas!"),
+    ARENA_MAP_UPDATED("messages/global-messages.yml", "arena.command.map-updated", "&aUpdated the map for arena &6{arena-name}&a. New matches will use the updated map."),
+    ARENA_MAP_UPDATE_FAILED("messages/global-messages.yml", "arena.error.map-update-failed", "&cFailed to update the map for arena &6{arena-name}&c. Check the server log for details."),
 
     COOLDOWN_NOT_FOUND("messages/global-messages.yml", "cooldown.error.not-found", "&cNo cooldown found for &6{player-name} &cof type &6{cooldown-type}&c."),
     COOLDOWN_RESET("messages/global-messages.yml", "cooldown.command.reset", "&aCooldown for &6{player-name} &aof type &6{cooldown-type} &ahas been reset."),

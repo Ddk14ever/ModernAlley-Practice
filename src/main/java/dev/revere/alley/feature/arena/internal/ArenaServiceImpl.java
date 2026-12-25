@@ -16,6 +16,9 @@ import dev.revere.alley.feature.arena.internal.types.FreeForAllArena;
 import dev.revere.alley.feature.arena.internal.types.SharedArena;
 import dev.revere.alley.feature.arena.internal.types.StandAloneArena;
 import dev.revere.alley.feature.arena.schematic.ArenaSchematicService;
+import dev.revere.alley.feature.event.EventArenaSelection;
+import dev.revere.alley.feature.event.EventType;
+import dev.revere.alley.feature.event.skywars.SkyWarsLoot;
 import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.feature.kit.KitService;
 import lombok.Getter;
@@ -308,12 +311,11 @@ public class ArenaServiceImpl implements ArenaService {
 
         Location priorityMinimum = getPriorityMinimum(copiedArena);
         Location priorityMaximum = getPriorityMaximum(copiedArena);
-        CompletableFuture<Void> spawnPaste = this.arenaSchematicService
-                .pasteRegionAsync(copyLocation, schematicFile, priorityMinimum, priorityMaximum);
-        CompletableFuture<Void> spawnReady = spawnPaste.thenCompose(ignored ->
+        ArenaSchematicService.ArenaPaste paste = this.arenaSchematicService
+                .pasteWithPriorityAsync(copyLocation, schematicFile, priorityMinimum, priorityMaximum);
+        CompletableFuture<Void> spawnReady = paste.priorityPaste().thenCompose(ignored ->
                 preloadSpawnChunksAsync(copiedArena));
-        CompletableFuture<Void> fullPaste = spawnPaste.thenCompose(ignored ->
-                this.arenaSchematicService.pasteAsync(copyLocation, schematicFile));
+        CompletableFuture<Void> fullPaste = paste.fullPaste();
         fullPaste.exceptionally(throwable -> {
             Logger.logException("Failed to finish standalone arena paste " + copiedArena.getName(),
                     throwable instanceof Exception exception ? exception : new Exception(throwable));
@@ -554,6 +556,31 @@ public class ArenaServiceImpl implements ArenaService {
             return createTemporaryArenaCopy((StandAloneArena) selectedArena);
         }
         return selectedArena;
+    }
+
+    @Override
+    public List<Arena> getMatchArenaTemplates(Kit kit) {
+        if (kit == null || !kit.isEnabled()) return List.of();
+
+        if (!SkyWarsLoot.hasResourceKitConfiguration(kit)) {
+            return this.arenasByKit.getOrDefault(kit.getName(), List.of()).stream()
+                    .filter(arena -> arena.getType() != ArenaType.FFA)
+                    .filter(arena -> !(arena instanceof StandAloneArena standalone && standalone.isSkyWarsArena()))
+                    .toList();
+        }
+
+        if (!SkyWarsLoot.resolveResourceKits(kit, this.kitService).isUsable()
+                || !kit.isSettingEnabled(dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingUseFunctionalBlocks.class)) {
+            return List.of();
+        }
+
+        List<Arena> skyWarsArenas = this.arenas.stream()
+                .filter(arena -> EventArenaSelection.getUnavailableReason(EventType.SKYWARS, kit, arena) == null)
+                .toList();
+        List<Arena> assigned = skyWarsArenas.stream()
+                .filter(arena -> arena.getKits().contains(kit.getName()))
+                .toList();
+        return assigned.isEmpty() ? skyWarsArenas : assigned;
     }
 
     @Override

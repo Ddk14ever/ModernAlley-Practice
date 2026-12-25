@@ -6,7 +6,9 @@ import io.papermc.paper.event.player.PlayerStopUsingItemEvent;
 import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.core.profile.Profile;
 import dev.revere.alley.core.profile.ProfileService;
+import dev.revere.alley.common.version.ClientVersionService;
 import dev.revere.alley.feature.knockback.KnockbackManager;
+import dev.revere.alley.feature.bot.match.BotMatchSession;
 import org.bukkit.*;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.*;
@@ -30,8 +32,14 @@ import org.bukkit.projectiles.ProjectileSource;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
+import com.comphenix.protocol.PacketType;
+import com.comphenix.protocol.ProtocolLibrary;
+import com.comphenix.protocol.events.ListenerPriority;
+import com.comphenix.protocol.events.PacketAdapter;
+import com.comphenix.protocol.events.PacketEvent;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 /**
  * @author Ddk1 ClaudeCode
@@ -57,6 +65,11 @@ public class LegacyCombatListener implements Listener {
     private final LegacyFoodUseController foodUseController;
     private final java.util.Random blockRng = new java.util.Random();
     private final Set<UUID> pendingPearlDamageVictims = new HashSet<>();
+    /**
+     * Players whose next legacy entity-status packet belongs to a potion drink.
+     * ProtocolLib invokes the packet callback off the server thread.
+     */
+    private final Set<UUID> pendingPotionFinishSounds = ConcurrentHashMap.newKeySet();
     private final Map<UUID, EntityDamageEvent> acceptedPearlDamageEvents = new HashMap<>();
 
     public LegacyCombatListener(LegacyCombatService svc) {
@@ -65,6 +78,36 @@ public class LegacyCombatListener implements Listener {
         this.projectileVelocity = new LegacyProjectileVelocity();
         this.projectileLaunch = new LegacyProjectileLaunch();
         this.foodUseController = new LegacyFoodUseController(svc);
+        ProtocolLibrary.getProtocolManager().addPacketListener(new PacketAdapter(
+                plugin(), ListenerPriority.NORMAL, PacketType.Play.Server.ENTITY_STATUS) {
+            @Override
+            public void onPacketSending(PacketEvent event) {
+                ClientVersionService versions = plugin().getService(ClientVersionService.class);
+                if (versions == null || !versions.isCrossVersion(event.getPlayer())) {
+                    return;
+                }
+                if (event.getPacket().getIntegers().readSafely(0) == null
+                        || event.getPacket().getIntegers().read(0) != event.getPlayer().getEntityId()
+                        || event.getPacket().getBytes().readSafely(0) == null
+                        || event.getPacket().getBytes().read(0) != 9) {
+                    return;
+                }
+                if (pendingPotionFinishSounds.remove(event.getPlayer().getUniqueId())) {
+                    event.setCancelled(true);
+                }
+            }
+        });
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPotionConsumeForSound(PlayerItemConsumeEvent event) {
+        if (event.getItem().getType() != Material.POTION) return;
+        ClientVersionService versions = plugin().getService(ClientVersionService.class);
+        if (versions == null || !versions.isCrossVersion(event.getPlayer())) return;
+        UUID playerId = event.getPlayer().getUniqueId();
+        pendingPotionFinishSounds.add(playerId);
+        Bukkit.getScheduler().runTaskLater(plugin(),
+                () -> pendingPotionFinishSounds.remove(playerId), 5L);
     }
 
     // ================================================================
@@ -173,9 +216,10 @@ public class LegacyCombatListener implements Listener {
         Double legacyBase = legacyToolDamage ? toolDamage(weapon.getType()) : null;
         if (legacyBase == null && !legacyPotionValues) return;
 
+        Boolean botCritical = BotMatchSession.getCriticalOverride(attacker);
         boolean legacyCrit = e.getEntity() instanceof LivingEntity
                 && svc.hasSwordBlockKB(u)
-                && isLegacyCritical(attacker);
+                && (botCritical != null ? botCritical : isLegacyCritical(attacker));
         boolean vanillaCrit = legacyCrit && hasVanillaCritical(attacker);
         double base = legacyBase != null
                 ? legacyBase
@@ -203,7 +247,8 @@ public class LegacyCombatListener implements Listener {
         if (!(e.getEntity() instanceof LivingEntity)) return;
         if (!svc.hasSwordBlockKB(attacker.getUniqueId())) return;
         if (isSyntheticLegacyRodHit(e)) return;
-        if (!isLegacyCritical(attacker)) return;
+        Boolean botCritical = BotMatchSession.getCriticalOverride(attacker);
+        if (!(botCritical != null ? botCritical : isLegacyCritical(attacker))) return;
 
         // onToolDamage already applies the 1.5x Legacy crit for this attacker: this
         // handler only runs for oldSwordBlockKB players, so the old

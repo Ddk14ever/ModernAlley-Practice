@@ -26,7 +26,10 @@ import dev.revere.alley.feature.arena.schematic.ArenaSchematicService;
 import org.bukkit.Location;
 
 import java.io.File;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -110,6 +113,11 @@ public class ArenaSchematicServiceImpl implements ArenaSchematicService {
 
     @Override
     public void save(Arena arena, File schematicFile) {
+        this.saveSchematic(arena, schematicFile);
+    }
+
+    private boolean saveSchematic(Arena arena, File schematicFile) {
+        Path temporaryFile = null;
         try {
             Location min = arena.getMinimum();
             Location max = arena.getMaximum();
@@ -132,23 +140,42 @@ public class ArenaSchematicServiceImpl implements ArenaSchematicService {
                         session, region, clipboard, region.getMinimumPoint());
                 Operations.complete(forwardExtentCopy);
 
+                temporaryFile = Files.createTempFile(schematicFile.toPath().toAbsolutePath().getParent(), "arena-", ".tmp");
                 try (ClipboardWriter writer = BuiltInClipboardFormat.SPONGE_SCHEMATIC
-                        .getWriter(Files.newOutputStream(schematicFile.toPath()))) {
+                        .getWriter(Files.newOutputStream(temporaryFile))) {
                     writer.write(clipboard);
                 }
             }
 
-            this.clipboardCache.remove(schematicFile.getName().toLowerCase(java.util.Locale.ROOT));
+            synchronized (this.clipboardCache) {
+                try {
+                    Files.move(temporaryFile, schematicFile.toPath(),
+                            StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException exception) {
+                    Files.move(temporaryFile, schematicFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+                this.clipboardCache.put(schematicFile.getName().toLowerCase(java.util.Locale.ROOT), clipboard);
+            }
             Logger.info("Saved schematic for arena: " + arena.getName());
+            return true;
         } catch (Exception exception) {
             Logger.logException("Failed to save schematic for arena " + arena.getName(), exception);
+            return false;
+        } finally {
+            if (temporaryFile != null) {
+                try {
+                    Files.deleteIfExists(temporaryFile);
+                } catch (java.io.IOException exception) {
+                    Logger.logException("Failed to remove temporary schematic for arena " + arena.getName(), exception);
+                }
+            }
         }
     }
 
     @Override
-    public void updateSchematic(Arena arena) {
+    public boolean updateSchematic(Arena arena) {
         File schematicFile = getSchematicFile(arena.getName());
-        this.save(arena, schematicFile);
+        return this.saveSchematic(arena, schematicFile);
     }
 
     /**
@@ -169,15 +196,7 @@ public class ArenaSchematicServiceImpl implements ArenaSchematicService {
         try {
             BlockVector3 toVector = BukkitAdapter.asBlockVector(location);
 
-            // Cache the clipboard — disk I/O only once per arena
-            String cacheKey = schematicFile.getName();
-            Clipboard clipboard = clipboardCache.computeIfAbsent(cacheKey, k -> {
-                try {
-                    return ClipboardFormats.findByFile(schematicFile).load(schematicFile);
-                } catch (java.io.IOException e) {
-                    throw new RuntimeException(e);
-                }
-            });
+            Clipboard clipboard = this.loadClipboard(schematicFile);
 
             // FAWE async paste — block placement runs off the main thread
             com.sk89q.worldedit.world.World weWorld =
@@ -211,16 +230,35 @@ public class ArenaSchematicServiceImpl implements ArenaSchematicService {
                 () -> pasteBlocking(location, schematicFile, targetMinimum, targetMaximum), this.priorityExecutor);
     }
 
-    private Clipboard loadClipboard(File schematicFile) throws java.io.IOException {
-        String cacheKey = schematicFile.getName().toLowerCase(java.util.Locale.ROOT);
-        Clipboard cached = this.clipboardCache.get(cacheKey);
-        if (cached != null) {
-            return cached;
-        }
+    @Override
+    public ArenaPaste pasteWithPriorityAsync(Location location, File schematicFile,
+                                            Location targetMinimum, Location targetMaximum) {
+        CompletableFuture<Clipboard> clipboard = CompletableFuture.supplyAsync(() -> {
+            try {
+                return this.loadClipboard(schematicFile);
+            } catch (java.io.IOException exception) {
+                throw new CompletionException(exception);
+            }
+        }, this.priorityExecutor);
+        CompletableFuture<Void> priorityPaste = clipboard.thenAcceptAsync(
+                loaded -> pasteBlocking(location, loaded, targetMinimum, targetMaximum), this.priorityExecutor);
+        CompletableFuture<Void> fullPaste = priorityPaste.thenRunAsync(
+                () -> pasteBlocking(location, clipboard.join(), null, null), this.editExecutor);
+        return new ArenaPaste(priorityPaste, fullPaste);
+    }
 
-        Clipboard loaded = ClipboardFormats.findByFile(schematicFile).load(schematicFile);
-        Clipboard previous = this.clipboardCache.putIfAbsent(cacheKey, loaded);
-        return previous == null ? loaded : previous;
+    private Clipboard loadClipboard(File schematicFile) throws java.io.IOException {
+        synchronized (this.clipboardCache) {
+            String cacheKey = schematicFile.getName().toLowerCase(java.util.Locale.ROOT);
+            Clipboard cached = this.clipboardCache.get(cacheKey);
+            if (cached != null) {
+                return cached;
+            }
+
+            Clipboard loaded = ClipboardFormats.findByFile(schematicFile).load(schematicFile);
+            this.clipboardCache.put(cacheKey, loaded);
+            return loaded;
+        }
     }
 
     private void pasteBlocking(Location location, File schematicFile,
@@ -230,7 +268,15 @@ public class ArenaSchematicServiceImpl implements ArenaSchematicService {
         }
 
         try {
-            Clipboard clipboard = loadClipboard(schematicFile);
+            pasteBlocking(location, loadClipboard(schematicFile), targetMinimum, targetMaximum);
+        } catch (java.io.IOException exception) {
+            throw new CompletionException(exception);
+        }
+    }
+
+    private void pasteBlocking(Location location, Clipboard clipboard,
+                               Location targetMinimum, Location targetMaximum) {
+        try {
             BlockVector3 clipboardMinimum = clipboard.getRegion().getMinimumPoint();
             BlockVector3 clipboardMaximum = clipboard.getRegion().getMaximumPoint();
             BlockVector3 destinationOrigin = BukkitAdapter.asBlockVector(location);

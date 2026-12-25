@@ -41,7 +41,6 @@ public class SkyWarsMatch extends FFAMatch {
     @Override
     public void startMatch() {
         this.assignSpawns();
-        SkyWarsLoot.populateAllChests(this.getArena(), this.resourceKit, this.premiumResourceKit);
         super.startMatch();
     }
 

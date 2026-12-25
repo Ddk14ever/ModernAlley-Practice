@@ -97,7 +97,7 @@ public class SkyWarsResourceKitSelectionMenu extends PaginatedMenu {
         public void clicked(Player player, ClickType clickType) {
             if (clickType != ClickType.LEFT) return;
             if (!SkyWarsLoot.isUsableResourceKit(this.candidate)) {
-                player.sendMessage(CC.translate("&cA SkyWars resource kit must contain at least 7 non-air items."));
+                player.sendMessage(CC.translate("&cA SkyWars resource kit must contain at least " + SkyWarsLoot.MINIMUM_ITEMS_PER_CHEST + " non-air items."));
                 this.playFail(player);
                 return;
             }

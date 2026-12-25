@@ -1,6 +1,7 @@
 package dev.revere.alley.feature.cosmetic.internal.repository.impl.mvpmusic;
 
 import dev.revere.alley.AlleyPlugin;
+import dev.revere.alley.feature.item.WeaponSound;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -10,13 +11,13 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.StringJoiner;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 /**
- * Builds the shared Alley resource pack, containing MVP music, its
- * {@code sounds.json} mapping, and CustomModelData weapon models.
+ * Builds the shared Alley resource pack, including MVP music, weapon sounds and item models.
  * <p>
  * The pack is generated once at startup into the plugin data folder and
  * served to players via {@code server.properties resource-pack=} or
@@ -43,7 +44,7 @@ public final class ResourcePackBuilder {
 
     public static final String PACK_FILE_NAME = "alley_mvp_music.zip";
     private static final int PACK_FORMAT = 75; // Minecraft 1.21.11
-    private static final int PACK_REVISION = 11;
+    private static final int PACK_REVISION = 13;
     private static final String REVISION_ENTRY = "alley-pack-revision.txt";
 
     private ResourcePackBuilder() {}
@@ -57,7 +58,8 @@ public final class ResourcePackBuilder {
     public static void ensurePackExists(AlleyPlugin plugin) {
         Path packFile = plugin.getDataFolder().toPath().resolve(PACK_FILE_NAME);
 
-        // Check whether at least one .ogg source is available
+        // Check whether at least one bundled audio source is available. The shared
+        // pack contains both the existing MVP music and the weapon sound effects.
         boolean anySource = false;
         for (String oggFile : SONGS.values()) {
             if (plugin.getResource("mvpmusic/" + oggFile) != null) {
@@ -66,7 +68,15 @@ public final class ResourcePackBuilder {
             }
         }
         if (!anySource) {
-            plugin.getLogger().warning("[Alley] No .ogg MVP music files found in resources/mvpmusic/ — "
+            for (WeaponSound sound : WeaponSound.values()) {
+                if (plugin.getResource("weapons/sounds/" + sound.assetName() + ".ogg") != null) {
+                    anySource = true;
+                    break;
+                }
+            }
+        }
+        if (!anySource) {
+            plugin.getLogger().warning("[Alley] No bundled MVP music or weapon .ogg files found — "
                     + "resource pack will not be generated.");
             return;
         }
@@ -128,6 +138,7 @@ public final class ResourcePackBuilder {
                 zos.putNextEntry(new ZipEntry("assets/minecraft/sounds.json"));
                 writeSoundsJson(zos);
                 zos.closeEntry();
+                writeWeaponSounds(plugin, zos);
 
                 // Weapon models are selected by CustomModelData, so ordinary
                 // bows and spyglasses keep their vanilla models.
@@ -196,6 +207,29 @@ public final class ResourcePackBuilder {
         }
         sb.append("}");
         zos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void writeWeaponSounds(AlleyPlugin plugin, ZipOutputStream zos) throws IOException {
+        StringJoiner events = new StringJoiner(",", "{", "}");
+        for (WeaponSound sound : WeaponSound.values()) {
+            String file = sound.assetName() + ".ogg";
+            String asset = "alley:weapons/" + sound.assetName();
+            events.add(weaponSoundDefinition(sound.eventName(), asset));
+            for (int channel = 0; channel < sound.channelCount(); channel++) {
+                events.add(weaponSoundDefinition(sound.channelEventName(channel), asset));
+            }
+            writeResourceEntry(plugin, zos, "assets/alley/sounds/weapons/" + file,
+                    "weapons/sounds/" + file);
+        }
+        writeTextEntry(zos, "assets/alley/sounds.json", events.toString());
+    }
+
+    private static String weaponSoundDefinition(String eventName, String asset) {
+        // The entity sound packet supplies the moving source. The explicit
+        // attenuation distance keeps weapon audio audible out to 32 blocks while
+        // still applying the normal client distance falloff.
+        return "\"" + eventName + "\":{\"attenuation_distance\":32,\"sounds\":[\""
+                + asset + "\"]}";
     }
 
     private static void writeWeaponModelOverrides(AlleyPlugin plugin, ZipOutputStream zos) throws IOException {

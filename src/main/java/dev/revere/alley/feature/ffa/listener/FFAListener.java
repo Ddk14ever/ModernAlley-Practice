@@ -1,7 +1,6 @@
 package dev.revere.alley.feature.ffa.listener;
 
 import dev.revere.alley.AlleyPlugin;
-import dev.revere.alley.common.InventoryUtil;
 import dev.revere.alley.common.ListenerUtil;
 import dev.revere.alley.core.locale.LocaleService;
 import dev.revere.alley.core.locale.internal.impl.message.GameMessagesLocaleImpl;
@@ -128,8 +127,6 @@ public class FFAListener implements Listener {
 
         if (optionalCooldown.isPresent() && optionalCooldown.get().isActive()) {
             event.setCancelled(true);
-            InventoryUtil.giveItem(player, Material.ENDER_PEARL, 1);
-            player.updateInventory();
             player.sendMessage(localeService.getString(GlobalMessagesLocaleImpl.COOLDOWN_PEARL_MUST_WAIT).replace("{time}", String.valueOf(optionalCooldown.get().remainingTime())));
             return;
         }
@@ -157,8 +154,7 @@ public class FFAListener implements Listener {
             cooldown.cancelCooldown();
             cooldownService.removeCooldown(player.getUniqueId(), CooldownType.ENDER_PEARL);
         }
-        player.setLevel(0);
-        player.setExp(0.0F);
+        player.sendExperienceChange(player.getExp(), player.getLevel());
     }
 
     @EventHandler

@@ -34,13 +34,13 @@ public final class PackSender implements Listener {
         // Delay 1s so the client is fully ready before receiving the pack
         org.bukkit.Bukkit.getScheduler().runTaskLater(plugin, () -> {
             String url = packServer.getPackUrl();
-            byte[] sha1 = getSha1();
+            byte[] sha1 = packServer.isExternalUrl() ? null : getSha1();
 
             if (url == null) {
                 plugin.getLogger().warning("[Alley] PackSender: url is null, skipping pack push");
                 return;
             }
-            if (sha1 == null || sha1.length == 0) {
+            if (!packServer.isExternalUrl() && (sha1 == null || sha1.length == 0)) {
                 plugin.getLogger().warning("[Alley] PackSender: sha1 is empty, skipping pack push");
                 return;
             }
@@ -53,6 +53,8 @@ public final class PackSender implements Listener {
 
     @EventHandler
     public void onResourcePackLoaded(PlayerResourcePackStatusEvent event) {
+        plugin.getLogger().info("[Alley] Resource-pack status from " + event.getPlayer().getName()
+                + ": " + event.getStatus());
         if (event.getStatus() != PlayerResourcePackStatusEvent.Status.SUCCESSFULLY_LOADED) return;
 
         org.bukkit.Bukkit.getScheduler().runTaskLater(plugin, () -> {
@@ -62,7 +64,25 @@ public final class PackSender implements Listener {
                 return;
             }
             if (profile.getProfileData().getSettingData().isLobbyMusicEnabled()) {
-                plugin.getService(MusicService.class).startMusic(event.getPlayer());
+                long mvpMusicRemaining = MVPMusicSession.getRemainingTicks(event.getPlayer().getUniqueId());
+                Runnable startLobbyMusic = () -> {
+                    if (!event.getPlayer().isOnline()) return;
+                    Profile currentProfile = plugin.getService(ProfileService.class)
+                            .getProfile(event.getPlayer().getUniqueId());
+                    if (currentProfile == null
+                            || (currentProfile.getState() != ProfileState.LOBBY
+                            && currentProfile.getState() != ProfileState.WAITING)
+                            || !currentProfile.getProfileData().getSettingData().isLobbyMusicEnabled()) {
+                        return;
+                    }
+                    plugin.getService(MusicService.class).startMusic(event.getPlayer());
+                };
+                if (mvpMusicRemaining > 0L) {
+                    plugin.getServer().getScheduler().runTaskLater(
+                            plugin, startLobbyMusic, mvpMusicRemaining + 1L);
+                } else {
+                    startLobbyMusic.run();
+                }
             }
         }, 1L);
     }

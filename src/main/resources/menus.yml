@@ -31,8 +31,6 @@ menus:
           - " &fWasted: &6{potions_wasted} {heart}"
           - " &fMissed: &6{potions_missed}"
           - " &fAccuracy: &6{potion_accuracy}%"
-        item: "POTION"
-        durability: 16421
       potion_effects:
         name: "&6&lPotion Effects"
         empty-lore:
@@ -53,8 +51,6 @@ menus:
         lore:
           - " &fHealth: &6{health} {heart}"
           - " &fAbsorption: &6{absorption}"
-        item: "GOLDEN_APPLE"
-        durability: 0
       opponent:
         slot: 53
       armor:

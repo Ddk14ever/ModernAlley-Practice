@@ -302,7 +302,9 @@ public class MatchDamageListener implements Listener {
         if (melee) {
             var attackerData = attackingPlayer.getData();
             attackerData.handleAttack();
-            boolean critical = knockbackManager.usesLegacyCombat(match.getKit())
+            Boolean botCritical = BotMatchSession.getCriticalOverride(attacker);
+            boolean critical = botCritical != null ? botCritical
+                    : knockbackManager.usesLegacyCombat(match.getKit())
                     ? isLegacyCriticalHit(attacker) : event.isCritical();
             if (critical) {
                 attackerData.incrementCriticalHits();
@@ -334,7 +336,12 @@ public class MatchDamageListener implements Listener {
         BotMatchSession botSession = AlleyPlugin.getInstance().getService(BotService.class).getSession(attacker);
         if (botSession == null) botSession = AlleyPlugin.getInstance().getService(BotService.class).getSession(damaged);
         if (botSession != null) {
-            botSession.finish(attacker.getUniqueId().equals(botSession.getPlayerId()));
+            for (MatchGamePlayer gamePlayer : opponent.getPlayers()) {
+                Player opponentPlayer = gamePlayer.getTeamPlayer();
+                if (opponentPlayer != null) {
+                    botSession.handleScriptedDeath(opponentPlayer, EntityDamageEvent.DamageCause.ENTITY_ATTACK);
+                }
+            }
             return;
         }
         opponent.getPlayers().forEach(gamePlayer -> {

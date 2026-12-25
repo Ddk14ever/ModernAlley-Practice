@@ -2,6 +2,7 @@ package dev.revere.alley.feature.event.skywars;
 
 import dev.revere.alley.feature.arena.Arena;
 import dev.revere.alley.feature.kit.Kit;
+import dev.revere.alley.feature.kit.KitService;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Chest;
@@ -23,10 +24,27 @@ import java.util.concurrent.ThreadLocalRandom;
  * Bukkit block and inventory access in this class must run on the server thread.
  */
 public final class SkyWarsLoot {
-    public static final int MINIMUM_ITEMS_PER_CHEST = 7;
+    public static final int MINIMUM_ITEMS_PER_CHEST = 5;
     public static final int MAXIMUM_ITEMS_PER_CHEST = 14;
 
     private SkyWarsLoot() {
+    }
+
+    public record ResourceKits(Kit normal, Kit premium) {
+        public boolean isUsable() {
+            return isUsableResourceKit(this.normal) && isUsableResourceKit(this.premium);
+        }
+    }
+
+    public static boolean hasResourceKitConfiguration(Kit kit) {
+        String normal = kit.getSkyWarsResourceKit();
+        String premium = kit.getSkyWarsPremiumResourceKit();
+        return (normal != null && !normal.isBlank()) || (premium != null && !premium.isBlank());
+    }
+
+    public static ResourceKits resolveResourceKits(Kit kit, KitService kitService) {
+        return new ResourceKits(kitService.getKit(kit.getSkyWarsResourceKit()),
+                kitService.getKit(kit.getSkyWarsPremiumResourceKit()));
     }
 
     public static boolean isUsableResourceKit(Kit kit) {
@@ -108,18 +126,23 @@ public final class SkyWarsLoot {
     }
 
     private static void populateChest(Chest chest, Kit resourceKit) {
-        // Update loot tables before writing the live inventory. Updating the old block-state
-        // snapshot afterwards would replace the freshly generated contents with its old items.
         InventoryHolder holder = chest.getInventory().getHolder();
         if (holder instanceof DoubleChest doubleChest) {
-            if (doubleChest.getLeftSide() instanceof Chest left) clearLootTable(left);
-            if (doubleChest.getRightSide() instanceof Chest right) clearLootTable(right);
-        } else {
-            clearLootTable(chest);
+            Chest left = doubleChest.getLeftSide() instanceof Chest value ? value : null;
+            Chest right = doubleChest.getRightSide() instanceof Chest value ? value : null;
+            if (left != null) clearLootTable(left);
+            if (right != null) clearLootTable(right);
+            if (left != null) populateInventory(left.getBlockInventory(), resourceKit);
+            if (right != null) populateInventory(right.getBlockInventory(), resourceKit);
+            return;
         }
-        Inventory inventory = chest.getInventory();
-        inventory.clear();
 
+        clearLootTable(chest);
+        populateInventory(chest.getBlockInventory(), resourceKit);
+    }
+
+    private static void populateInventory(Inventory inventory, Kit resourceKit) {
+        inventory.clear();
         List<ItemStack> contents = selectContents(resourceKit);
         List<Integer> slots = new ArrayList<>();
         for (int slot = 0; slot < inventory.getSize(); slot++) {
@@ -127,7 +150,7 @@ public final class SkyWarsLoot {
         }
         Collections.shuffle(slots);
 
-        for (int index = 0; index < contents.size(); index++) {
+        for (int index = 0; index < contents.size() && index < slots.size(); index++) {
             inventory.setItem(slots.get(index), contents.get(index));
         }
     }

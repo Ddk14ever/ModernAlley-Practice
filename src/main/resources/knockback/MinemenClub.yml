@@ -17,7 +17,7 @@ friction:
 # Waits for post-hit movement (ping + 100ms); fluids, ladders and flight end the effect.
 # Does not replace X/Z or write server motion. Phase timing is approximate under latency.
 # Unknown client protocols are skipped. Vanilla 0.08 sends no compensation packets.
-gravity: 0.067
+gravity: 0.071
 # Despite the original name, this extra applies to EVERY successful player melee.
 sprint-multiplier: 0.625
 range-factor: 0.035

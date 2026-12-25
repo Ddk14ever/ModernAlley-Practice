@@ -107,16 +107,26 @@ public class AssembleThread extends BukkitRunnable {
         }
     }
 
-    /** One logical row stays one physical row; the entry enforces text limits. */
-    private List<String> prepareLines(List<String> logicalLines, boolean legacy17) {
+    /**
+     * Expands lines that cannot fit in one scoreboard team entry. Modern
+     * clients support 64 raw characters in each half; legacy clients support
+     * 16. Keeping the wrapping here preserves long names and lets the sidebar
+     * grow past the decorative separator line.
+     */
+    private List<String> prepareLines(List<String> logicalLines, boolean legacy17, int prefixLimit) {
         List<String> rows = new java.util.ArrayList<>(logicalLines.size());
+        int rowLimit = Math.max(1, prefixLimit) * 2;
         for (String logicalLine : logicalLines) {
             String line = logicalLine == null ? "" : logicalLine;
             if (legacy17) line = this.legacyGlyphs.apply(line);
-            rows.add(line);
-            if (rows.size() == 15) break;
+            rows.addAll(AssembleUtility.wrapLegacy(line, rowLimit));
         }
-        return rows;
+        if (rows.size() <= 15) return rows;
+        // Keep the final footer row (usually the sidebar barline) visible when
+        // a long name expanded an earlier logical line.
+        List<String> limited = new java.util.ArrayList<>(rows.subList(0, 14));
+        limited.add(rows.get(rows.size() - 1));
+        return limited;
     }
 
     private void tick() {
@@ -161,7 +171,7 @@ public class AssembleThread extends BukkitRunnable {
                 }
 
                 int rawCount = newLines.size();
-                newLines = prepareLines(newLines, legacy17);
+                newLines = prepareLines(newLines, legacy17, prefixLimit);
                 if (this.assembleServiceImpl.getBoards().get(player.getUniqueId()) != board) continue;
 
                 boolean titleChanged = !objective.getDisplayName().equals(title);

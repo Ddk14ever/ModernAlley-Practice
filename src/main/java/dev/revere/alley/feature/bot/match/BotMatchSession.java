@@ -23,6 +23,7 @@ import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingBreakArenaB
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingBuildImpl;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingDisableSwimmingImpl;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingVoidDeathImpl;
+import dev.revere.alley.feature.kit.setting.types.mode.KitSettingLives;
 import dev.revere.alley.feature.kit.setting.types.mode.KitSettingSpleef;
 import dev.revere.alley.feature.kit.setting.types.mode.KitSettingSumo;
 import dev.revere.alley.feature.knockback.KnockbackManager;
@@ -38,6 +39,7 @@ import dev.revere.alley.feature.match.combat.legacy.LegacyHitboxes;
 import dev.revere.alley.feature.match.combat.legacy.LegacyProjectileData;
 import dev.revere.alley.feature.match.internal.MatchServiceImpl;
 import dev.revere.alley.feature.match.internal.types.DefaultMatch;
+import dev.revere.alley.feature.match.internal.types.LivesMatch;
 import dev.revere.alley.feature.match.model.GameParticipant;
 import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
 import dev.revere.alley.feature.match.rating.MatchRatingEndReason;
@@ -88,6 +90,7 @@ import java.util.concurrent.ThreadLocalRandom;
 @Getter
 public final class BotMatchSession {
     public static final String BOT_ENTITY_TAG = "alley_bot_entity";
+    public static final String BOT_CRITICAL_METADATA = "alley_bot_critical_selected";
 
     private static final int OPENING_BUFF_DELAY_TICKS = 3;
     private static final int DOWNWARD_HEAL_WINDUP_TICKS = 2;
@@ -114,8 +117,7 @@ public final class BotMatchSession {
     private static final double TRADE_DISTANCE_SQUARED = 3.2D * 3.2D;
     /** Minimum spacing between two W-tap resets so the Bot cannot stutter in place. */
     private static final int WTAP_MIN_INTERVAL_TICKS = 6;
-    /** Longest W release; a real W-tap is a 1-3 tick tap, not a full stop. */
-    private static final int WTAP_MAX_RELEASE_TICKS = 3;
+    private static final int WTAP_RELEASE_TICKS = 2;
     private static final int BOW_CHARGE_TICKS = 18;
     private static final int BOW_USE_DURATION_TICKS = 72_000;
     private static final int BLOCK_AIM_TICKS = 2;
@@ -212,6 +214,7 @@ public final class BotMatchSession {
     private double aimOffsetZ;
     private int wTapReleaseUntilTick;
     private int lastWTapTick = Integer.MIN_VALUE;
+    private int pendingWTapStartTick = -1;
     private int lastBotDamagedTick = Integer.MIN_VALUE;
     private boolean pendingWTap;
     private boolean attackAcceptedThisSwing;
@@ -377,12 +380,14 @@ public final class BotMatchSession {
                 new MatchGamePlayer(this.bot.getUniqueId(), botProfile.getName()));
 
         MatchService matchService = AlleyPlugin.getInstance().getService(MatchService.class);
-        // Gomoku has a dedicated BotGomokuGame (rather than the normal two-player
-        // turn engine), so it keeps a plain context; every combat bot mode is
-        // selected through MatchService's setting-based factory below.
-        Match createdMatch = this.aiMode == BotAiMode.GOMOKU
-                ? new DefaultMatch(queue, this.kit, this.arena, false, human, computer)
-                : matchService.createMatch(queue, this.kit, this.arena, false, human, computer);
+        Match createdMatch;
+        if (this.aiMode == BotAiMode.GOMOKU) {
+            createdMatch = new DefaultMatch(queue, this.kit, this.arena, false, human, computer);
+        } else if (this.kit.isSettingEnabled(KitSettingLives.class)) {
+            createdMatch = new LivesMatch(queue, this.kit, this.arena, false, human, computer);
+        } else {
+            createdMatch = matchService.createMatch(queue, this.kit, this.arena, false, human, computer);
+        }
         if (!(createdMatch instanceof DefaultMatch defaultMatch)) {
             throw new IllegalStateException("Bot matches require a two-participant DefaultMatch subtype, got "
                     + createdMatch.getClass().getSimpleName());
@@ -478,9 +483,19 @@ public final class BotMatchSession {
 
     private void tick() {
         if (ended) return;
-        if (!player.isOnline() || bot == null || nativeBot == null || !nativeBot.isSpawned()) {
+        if (!player.isOnline() || bot == null || nativeBot == null) {
             this.matchContext.setRatingEndReason(player.isOnline()
                     ? MatchRatingEndReason.CANCELLED : MatchRatingEndReason.FORFEIT);
+            finish(false);
+            return;
+        }
+
+        // Citizens can briefly report the native bot as unspawned while its
+        // ServerPlayer is going through the vanilla death callback. A Lives
+        // match must let that callback decrement lives and respawn the same
+        // match before the session treats the NPC as gone.
+        if (!nativeBot.isSpawned() && !isLivesDeathInProgress()) {
+            this.matchContext.setRatingEndReason(MatchRatingEndReason.CANCELLED);
             finish(false);
             return;
         }
@@ -488,9 +503,16 @@ public final class BotMatchSession {
         ticks++;
         if (!running) {
             nativeBot.clearMovementInput();
-            nativeBot.tick();
-            if (ticks <= 40 || ticks % 20 == 0) nativeBot.refreshTrackingFor(player);
+            if (nativeBot.isSpawned()) nativeBot.tick();
+            if (nativeBot.isSpawned() && (ticks <= 40 || ticks % 20 == 0)) {
+                nativeBot.refreshTrackingFor(player);
+            }
             tickCountdown();
+            return;
+        }
+
+        if (this.bot.isDead() || isLivesDeathInProgress()) {
+            nativeBot.clearMovementInput();
             return;
         }
 
@@ -501,10 +523,20 @@ public final class BotMatchSession {
         // The input selected above must be present when ServerPlayer#doTick
         // runs. Ticking first delayed W/strafe by a frame and allowed W-tap to
         // clear the next frame's input before it was ever applied.
-        nativeBot.tick();
+        if (nativeBot.isSpawned()) nativeBot.tick();
         AlleyPlugin.getInstance().getService(KnockbackManager.class).updateMovementState(bot);
         updateLegacyKnockbackCritWindow();
         if (ticks <= 40 || ticks % 20 == 0) nativeBot.refreshTrackingFor(player);
+    }
+
+    private boolean isLivesDeathInProgress() {
+        if (!(this.matchContext instanceof LivesMatch lives)
+                || lives.getState() != MatchState.RUNNING) return false;
+
+        MatchGamePlayer botMatchPlayer = lives.getGamePlayer(this.bot);
+        return botMatchPlayer != null
+                && !botMatchPlayer.isEliminated()
+                && (this.bot.isDead() || this.bot.getHealth() <= 0.0D || botMatchPlayer.isDead());
     }
 
     private void tickRunningBehavior() {
@@ -518,13 +550,22 @@ public final class BotMatchSession {
             nativeBot.clearMovementInput();
             return;
         }
-        applyBotMovementSettings();
-        if (isBelowArena(player)) {
-            finish(false);
+        MatchGamePlayer humanMatchPlayer = this.matchContext.getGamePlayer(this.player);
+        MatchGamePlayer botMatchPlayer = this.matchContext.getGamePlayer(this.bot);
+        if (this.bot.isDead() || humanMatchPlayer == null || botMatchPlayer == null
+                || humanMatchPlayer.isDead() || humanMatchPlayer.isEliminated()
+                || botMatchPlayer.isDead() || botMatchPlayer.isEliminated()) {
+            nativeBot.clearMovementInput();
             return;
         }
-        if (isBotMovementEliminated()) {
-            finish(true);
+        applyBotMovementSettings();
+        if (isBelowArena(player)) {
+            handleMovementDeath(player, EntityDamageEvent.DamageCause.VOID);
+            return;
+        }
+        EntityDamageEvent.DamageCause botMovementDeath = getBotMovementDeathCause();
+        if (botMovementDeath != null) {
+            handleMovementDeath(bot, botMovementDeath);
             return;
         }
 
@@ -536,7 +577,6 @@ public final class BotMatchSession {
 
         recordAimSnapshot();
         tickLegacyKnockbackReaction();
-        tickPendingAttack();
 
         tickBotBlockHit();
         if (pauseForOpponent()) {
@@ -544,6 +584,7 @@ public final class BotMatchSession {
             tickPausedOpponentActions();
             return;
         }
+        tickPendingAttack();
         if (this.blockHitActive) {
             updateNavigation();
             return;
@@ -600,18 +641,35 @@ public final class BotMatchSession {
         }
     }
 
-    private boolean isBotMovementEliminated() {
+    private EntityDamageEvent.DamageCause getBotMovementDeathCause() {
         if ((kit.isSettingEnabled(KitSettingSumo.class)
                 || kit.isSettingEnabled(KitSettingSpleef.class))
                 && bot.getLocation().getBlock().getType() == Material.WATER) {
-            return true;
+            return EntityDamageEvent.DamageCause.CUSTOM;
         }
         if (arena instanceof StandAloneArena standalone
                 && kit.isSettingEnabled(KitSettingVoidDeathImpl.class)
                 && bot.getLocation().getY() <= standalone.getVoidLevel()) {
-            return true;
+            return EntityDamageEvent.DamageCause.VOID;
         }
-        return isBelowArena(bot);
+        return isBelowArena(bot) ? EntityDamageEvent.DamageCause.VOID : null;
+    }
+
+    private void handleMovementDeath(Player victim, EntityDamageEvent.DamageCause cause) {
+        handleScriptedDeath(victim, cause);
+    }
+
+    public void handleScriptedDeath(Player victim, EntityDamageEvent.DamageCause cause) {
+        if (this.matchContext instanceof LivesMatch) {
+            if (!Bukkit.isPrimaryThread()) {
+                Bukkit.getScheduler().runTask(AlleyPlugin.getInstance(),
+                        () -> handleScriptedDeath(victim, cause));
+                return;
+            }
+            MatchListener.dispatchSyntheticDeath(victim, null, cause);
+        } else {
+            finish(victim.getUniqueId().equals(getBotId()));
+        }
     }
 
     /** Supplies movement-state tracking and pending KB velocity delivery. */
@@ -734,6 +792,7 @@ public final class BotMatchSession {
         this.pendingBlockHitStartTick = -1;
         this.legacyKnockbackReactionAtTick = Integer.MIN_VALUE;
         this.wTapReleaseUntilTick = 0;
+        this.pendingWTapStartTick = -1;
         this.lastWTapTick = Integer.MIN_VALUE;
         this.wtapReArmPending = false;
         this.wtapAppliedThisSwing = false;
@@ -936,6 +995,7 @@ public final class BotMatchSession {
     private void updateNavigation() {
         Location target = getAimTarget();
         faceTarget(target);
+        beginScheduledWTap();
         if (isWTapReleasing()) {
             // A W-tap is a 1-3 tick W release. The sprint stop was already issued
             // by confirmBotAttack, so do not touch the tracker here: dropping it
@@ -951,7 +1011,7 @@ public final class BotMatchSession {
         if (difficulty.isStrafe() && ticks % 16 == 0) strafeDirection *= -1.0D;
         double strafe = difficulty.isStrafe()
                 && bot.getLocation().distanceSquared(player.getLocation()) < 25.0D
-                ? 0.42D * strafeDirection : 0.0D;
+                ? strafeDirection : 0.0D;
 
         if (usesLegacyBotMovement()) {
             updateLegacyNavigation(player.getLocation(), strafe);
@@ -1001,12 +1061,13 @@ public final class BotMatchSession {
                     this.ticks + this.legacySprintRestartDelayTicks);
         }
 
-        // While blocking, the block-hit movement scale is the *only* slowdown.
-        // Letting a knockback flinch scale W at the same time multiplied them
-        // together (0.2 * 0.35 = 0.07) and left the Bot frozen mid-path.
-        double forwardInput = this.blockHitActive ? 1.0D : this.legacyForwardInput;
+        // Preserve the block-hit slowdown during ordinary movement. Once a hit
+        // starts the Legacy knockback input-recovery window, let its reduced W
+        // input pass through instead of replacing it with full forward input.
+        double forwardInput = this.blockHitActive && this.ticks >= this.legacyInputRecoveryTick
+                ? 1.0D : this.legacyForwardInput;
         nativeBot.moveToward(target, forwardInput * this.blockHitMovementScale,
-                difficulty.getCombatDistance(), this.legacyStrafeInput);
+                difficulty.getCombatDistance(), this.legacyStrafeInput * this.blockHitMovementScale);
     }
 
     private void setNavigationSpeed(double speedModifier) {
@@ -1132,12 +1193,7 @@ public final class BotMatchSession {
         AttributeInstance movement = bot.getAttribute(Attribute.MOVEMENT_SPEED);
         if (movement == null) return;
 
-        // Legacy combat keeps the same movement attribute as a normal player.
-        // The Bot still supplies its regular W/strafe input while knocked back;
-        // difficulty must not make that input accelerate through Legacy KB faster.
-        double movementMultiplier = usesLegacyBotMovement()
-                ? 1.0D : difficulty.getMovementSpeed();
-        movement.setBaseValue(0.1D * movementMultiplier);
+        movement.setBaseValue(0.1D * difficulty.getMovementSpeed());
     }
 
     private void tryAttack() {
@@ -1287,6 +1343,8 @@ public final class BotMatchSession {
                 && knockbackProfile != null
                 && (manager.hasLegacySprintKnockback(bot) || hasKnockbackEnchant);
         Vector velocityBeforeAttack = applyLegacySlowdown ? bot.getVelocity().clone() : null;
+        boolean selectedCritical = ThreadLocalRandom.current().nextDouble() < difficulty.getCritChance()
+                && isCriticalPosition();
         // W-tap is a Legacy-only mechanic: it grants the 1_8 profile's wtap_extra
         // through LegacySprintTracker, so other branches must not stutter for it.
         boolean useWTap = manager.isLegacyKnockback(bot)
@@ -1297,10 +1355,13 @@ public final class BotMatchSession {
         this.wtapAppliedThisSwing = false;
 
         data.setServerSideHit(true);
+        bot.setMetadata(BOT_CRITICAL_METADATA,
+                new org.bukkit.metadata.FixedMetadataValue(AlleyPlugin.getInstance(), selectedCritical));
         try {
             nativeBot.attack(player);
         } finally {
             data.setServerSideHit(false);
+            bot.removeMetadata(BOT_CRITICAL_METADATA, AlleyPlugin.getInstance());
         }
         // Entity damage events raised by ServerPlayer#attack are synchronous.
         // A marker left behind here belongs to a failed swing, not a later hit.
@@ -1333,7 +1394,8 @@ public final class BotMatchSession {
         // W-tap and block-hit are mutually exclusive: releasing W and slowing the
         // Bot to the block-hit movement scale at the same time used to stack into
         // an almost stationary Bot in the middle of the path.
-        if (accepted && !this.wtapAppliedThisSwing && shouldStartBlockHit()) {
+        if (accepted && !this.wtapAppliedThisSwing && this.pendingWTapStartTick < 0
+                && shouldStartBlockHit()) {
             scheduleBotBlockHit();
         }
         if (!this.wtapAppliedThisSwing && !ended) {
@@ -1349,6 +1411,23 @@ public final class BotMatchSession {
         verifyAttackAttempt(attempt, data);
     }
 
+    private boolean isCriticalPosition() {
+        return bot.getFallDistance() > 0.0F
+                && !bot.isOnGround()
+                && !bot.isClimbing()
+                && !bot.isInWater()
+                && !bot.hasPotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS)
+                && bot.getVehicle() == null;
+    }
+
+    public static Boolean getCriticalOverride(Player player) {
+        return player.getMetadata(BOT_CRITICAL_METADATA).stream()
+                .filter(metadata -> metadata.getOwningPlugin() == AlleyPlugin.getInstance())
+                .map(org.bukkit.metadata.MetadataValue::asBoolean)
+                .findFirst()
+                .orElse(null);
+    }
+
     public void confirmBotAttack() {
         if (this.debug) this.acceptedAttackSequence = this.attackAttemptSequence;
         boolean requestedWTap = this.pendingWTap;
@@ -1359,15 +1438,24 @@ public final class BotMatchSession {
         if (this.blockHitActive || this.pendingBlockHitStartTick >= 0) return;
         if (this.lastWTapTick != Integer.MIN_VALUE
                 && this.ticks - this.lastWTapTick < WTAP_MIN_INTERVAL_TICKS) return;
+        if (this.pendingWTapStartTick >= 0) return;
 
-        // A W-tap releases W for a tick or two, never for the full reaction-time
-        // budget: an over-long release is what made the Bot stall mid-path.
-        int releaseTicks = Math.min(WTAP_MAX_RELEASE_TICKS,
-                Math.max(1, difficulty.getWTapReactionTimeMs() / 50));
+        // Reaction time is the delay before the tap. The release itself stays a
+        // short two-tick stop so a slower configured reaction does not freeze the Bot.
+        int reactionTicks = (difficulty.getWTapReactionTimeMs() + 49) / 50;
+        this.pendingWTapStartTick = this.ticks + reactionTicks;
+        if (reactionTicks == 0) beginScheduledWTap();
+    }
+
+    private void beginScheduledWTap() {
+        if (this.pendingWTapStartTick < 0 || this.ticks < this.pendingWTapStartTick) return;
+        this.pendingWTapStartTick = -1;
+        if (this.blockHitActive || this.pendingBlockHitStartTick >= 0 || ended) return;
+
         this.lastWTapTick = this.ticks;
         this.wtapAppliedThisSwing = true;
         this.wtapReArmPending = true;
-        this.wTapReleaseUntilTick = this.ticks + releaseTicks;
+        this.wTapReleaseUntilTick = this.ticks + WTAP_RELEASE_TICKS;
         setBotSprinting(false);
         if (usesLegacyBotMovement()) {
             initializeLegacyMovement();
@@ -2474,13 +2562,69 @@ public final class BotMatchSession {
         return true;
     }
 
-    public void handleNaturalDeath(Player victim) {
-        if (victim == null) return;
-        boolean playerWon = this.bot != null && victim.getUniqueId().equals(this.bot.getUniqueId());
-        finish(playerWon, true);
+    public void onBotLifeRespawn() {
+        bot.getInventory().setArmorContents(cloneItems(kit.getArmor()));
+        selectCombatItem();
+        syncBotEquipment();
+        this.legacyMovementInitialized = false;
+        this.legacyKnockbackReactionAtTick = Integer.MIN_VALUE;
+        this.legacyCritWindowUntilTick = 0;
+        this.legacyCritAttackReady = false;
+        this.lastBotDamagedTick = Integer.MIN_VALUE;
+        dropBotSprint();
+        nativeBot.refreshTrackingFor(player);
+    }
+
+    public boolean shouldKeepBotAliveAfterDeath(Player victim) {
+        if (this.ended || this.forcingBotDeath || !victim.getUniqueId().equals(getBotId())
+                || !(this.matchContext instanceof LivesMatch lives)
+                || lives.getState() != MatchState.RUNNING) return false;
+
+        MatchGamePlayer fallen = lives.getFromAllGamePlayers(victim);
+        return fallen != null && !fallen.isEliminated() && fallen.getData().getLives() > 1;
+    }
+
+    public void handleNaturalDeath(Player victim, EntityDamageEvent.DamageCause cause) {
+        if (this.ended) return;
+        boolean playerWon = victim.getUniqueId().equals(getBotId());
+        if (!(this.matchContext instanceof LivesMatch lives) || this.forcingBotDeath) {
+            finish(playerWon, true);
+            return;
+        }
+
+        // Keep the death transition and its result check on the same thread.
+        if (!Bukkit.isPrimaryThread()) {
+            Bukkit.getScheduler().runTask(AlleyPlugin.getInstance(), () -> handleNaturalDeath(victim, cause));
+            return;
+        }
+        if (lives.getState() != MatchState.RUNNING) return;
+        MatchGamePlayer fallen = lives.getFromAllGamePlayers(victim);
+        if (fallen == null || fallen.isDead() || fallen.isEliminated()) return;
+
+        this.pendingAttackTick = -1;
+        this.pendingBlockHitStartTick = -1;
+        this.pendingWTapStartTick = -1;
+        this.wTapReleaseUntilTick = 0;
+        this.attackProgress = 0.0D;
+        this.aimHistory.clear();
+        this.nativeBot.clearMovementInput();
+        if (playerWon && fallen.getData().getLives() > 1) {
+            interruptForPriorityHealing();
+            if (this.healingPotionSlot >= 0 || this.healingRecoveryTick > 0) cancelHealingAction();
+            if (this.goldenAppleSlot >= 0) finishGoldenAppleUse(false);
+        }
+
+        lives.handleDeath(victim, cause);
+        if (lives.getState() == MatchState.ENDING_MATCH) {
+            finish(playerWon, victim.isDead() || victim.getHealth() <= 0.0D, true);
+        }
     }
 
     private void finish(boolean playerWon, boolean naturalDeath) {
+        finish(playerWon, naturalDeath, false);
+    }
+
+    private void finish(boolean playerWon, boolean naturalDeath, boolean matchAlreadyConcluded) {
         if (ended) return;
         ended = true;
         running = false;
@@ -2502,7 +2646,7 @@ public final class BotMatchSession {
         if (playerWon && !naturalDeath && bot != null) {
             bot.playHurtAnimation(0.0F);
         }
-        concludeMatchContext(playerWon);
+        if (!matchAlreadyConcluded) concludeMatchContext(playerWon);
         if (playerWon && !naturalDeath && bot != null) {
             Bukkit.getScheduler().runTaskLater(AlleyPlugin.getInstance(), () -> {
                 if (this.nativeBot != null && this.nativeBot.isSpawned() && this.bot != null) {

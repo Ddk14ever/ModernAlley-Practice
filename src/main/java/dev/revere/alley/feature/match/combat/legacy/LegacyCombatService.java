@@ -36,7 +36,6 @@ public class LegacyCombatService {
     // blocks_attacks component uses the shield warmup (5 ticks / 0.25s).
     private static final BlocksAttacks LEGACY_SWORD_BLOCKS_ATTACKS =
             BlocksAttacks.blocksAttacks().blockDelaySeconds(0.0F).build();
-
     private final Set<UUID> swordBlockKB = ConcurrentHashMap.newKeySet();
     private final Set<UUID> oldFood = ConcurrentHashMap.newKeySet();
     private final Set<UUID> oldOffhand = ConcurrentHashMap.newKeySet();

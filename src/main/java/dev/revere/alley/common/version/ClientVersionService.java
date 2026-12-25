@@ -27,4 +27,7 @@ public interface ClientVersionService extends Service {
 
     /** True for 1.7.x clients: no tablist header/footer packet and a limited font. */
     boolean isLegacy17(Player player);
+
+    /** True when ViaVersion reports a client protocol different from the server connection. */
+    boolean isCrossVersion(Player player);
 }

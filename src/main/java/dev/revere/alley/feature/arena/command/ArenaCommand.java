@@ -29,7 +29,7 @@ public class ArenaCommand extends BaseCommand {
                     "create", "delete", "list", "kitlist", "setcuboid", "setcenter",
                     "setspawn", "removekit", "addkit", "teleport", "toggle", "tool",
                     "setdisplayname", "setheightlimit", "setvoidlevel", "setportal",
-                    "view", "test", "paste", "saveall", "save"
+                    "view", "test", "paste", "saveall", "save", "updatemap"
             ));
         }
 
@@ -107,6 +107,7 @@ public class ArenaCommand extends BaseCommand {
             {
                     " &6│ &6/arena test &7| Test the arena you are standing in",
                     " &6│ &6/arena paste &8(&7schematicName&8) &7| Paste an arena schematic",
+                    " &6│ &6/arena updatemap &8(&7arenaName&8) &7| Update a standalone arena schematic",
                     " &f│ &6/arena save &8(&7arenaName&8) &7| Save an arena",
                     " &6│ &6/arena saveall &7| Save all arenas"
             },

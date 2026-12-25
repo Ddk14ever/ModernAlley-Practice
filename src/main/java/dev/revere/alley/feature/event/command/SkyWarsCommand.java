@@ -185,7 +185,7 @@ public class SkyWarsCommand extends BaseCommand {
             return;
         }
         if (!SkyWarsLoot.isUsableResourceKit(resourceKit)) {
-            player.sendMessage(CC.translate("&cThe resource kit must contain at least 7 non-air inventory items."));
+            player.sendMessage(CC.translate("&cThe resource kit must contain at least " + SkyWarsLoot.MINIMUM_ITEMS_PER_CHEST + " non-air inventory items."));
             return;
         }
 

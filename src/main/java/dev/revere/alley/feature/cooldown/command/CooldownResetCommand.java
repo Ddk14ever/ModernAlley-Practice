@@ -59,7 +59,8 @@ public class CooldownResetCommand extends BaseCommand {
             return;
         }
 
-        repository.removeCooldown(player.getUniqueId(), type);
+        cooldown.cancelCooldown();
+        repository.removeCooldown(target.getUniqueId(), type);
         player.sendMessage(this.getString(GlobalMessagesLocaleImpl.COOLDOWN_RESET)
                 .replace("{player-name}", target.getName())
                 .replace("{cooldown-type}", StringUtil.formatEnumName(type))

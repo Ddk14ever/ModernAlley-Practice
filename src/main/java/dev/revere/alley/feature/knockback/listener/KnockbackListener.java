@@ -378,8 +378,18 @@ public class KnockbackListener implements Listener {
         // Legacy base KB now follows the damage-source entity (the shooter),
         // matching vanilla, WindSpigot, and FulfillSpigot. Punch remains arrow-directed.
         if (distance < 0.001D) {
-            dx = Math.random() * 0.02D - 0.01D;
-            dz = Math.random() * 0.02D - 0.01D;
+            // When the entities overlap, preserve the incoming melee direction
+            // instead of choosing a random impulse that can send the victim
+            // toward the attacker or along the Bot's facing direction.
+            if (attacker instanceof Player playerAttacker) {
+                double attackYaw = Math.toRadians(playerAttacker.getYaw());
+                dx = -Math.sin(attackYaw);
+                dz = Math.cos(attackYaw);
+            } else {
+                double victimYaw = Math.toRadians(victim.getYaw());
+                dx = Math.sin(victimYaw);
+                dz = -Math.cos(victimYaw);
+            }
             distance = Math.hypot(dx, dz);
         }
 
@@ -466,6 +476,12 @@ public class KnockbackListener implements Listener {
         }
 
         data.setVelocity(knockback);
+        // A native melee attack can restore a ServerPlayer's old motion after
+        // sending its velocity packet. Projectiles and ordinary connected
+        // players already keep the event velocity live, so replaying their
+        // captured packet would add a full extra tick of knockback.
+        data.setServerControlledVelocityNeedsApplication(
+                data.isServerControlled() && !projectile && !legacyRodHit);
         data.setLastDamageTick(System.currentTimeMillis());
         boolean syntheticProjectile = projectile && legacyArrow == null;
         if (data.isServerControlled() || syntheticProjectile || legacyRodHit) {
@@ -644,7 +660,12 @@ public class KnockbackListener implements Listener {
         // what was applied; consumers must NOT call setVelocity with it again or
         // the Bot travels the knockback for an extra tick and flies farther than
         // a real player receiving the identical vector.
-        data.setServerControlledVelocity(event.isCancelled() ? null : event.getVelocity().clone());
+        if (event.isCancelled()) {
+            data.setServerControlledVelocity(null);
+            data.setServerControlledVelocityNeedsApplication(false);
+        } else {
+            data.setServerControlledVelocity(event.getVelocity().clone());
+        }
     }
 
     public Vector consumePendingKnockback(Player player, Vector nativeVelocity) {

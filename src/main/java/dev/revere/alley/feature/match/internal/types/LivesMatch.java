@@ -2,6 +2,8 @@ package dev.revere.alley.feature.match.internal.types;
 
 import dev.revere.alley.common.PlayerUtil;
 import dev.revere.alley.feature.arena.Arena;
+import dev.revere.alley.feature.bot.BotService;
+import dev.revere.alley.feature.bot.match.BotMatchSession;
 import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.feature.match.model.GameParticipant;
 import dev.revere.alley.feature.match.model.MatchGamePlayerData;
@@ -122,5 +124,10 @@ public class LivesMatch extends DefaultMatch {
         this.giveLoadout(player, this.getKit());
         this.applyColorKit(player);
         this.completeRespawn(player);
+
+        if (player.getUniqueId().equals(this.getBotPlayerId())) {
+            BotMatchSession session = AlleyPlugin.getInstance().getService(BotService.class).getSession(player);
+            if (session != null) session.onBotLifeRespawn();
+        }
     }
 }

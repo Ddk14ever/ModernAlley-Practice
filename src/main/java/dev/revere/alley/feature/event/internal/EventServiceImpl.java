@@ -117,11 +117,11 @@ public class EventServiceImpl implements EventService {
             skyWarsResourceKit = this.kitService.getKit(kit.getSkyWarsResourceKit());
             skyWarsPremiumResourceKit = this.kitService.getKit(kit.getSkyWarsPremiumResourceKit());
             if (!SkyWarsLoot.isUsableResourceKit(skyWarsResourceKit)) {
-                host.sendMessage(CC.translate("&cSelect a Normal Chest resource kit with at least 7 non-air items."));
+                host.sendMessage(CC.translate("&cSelect a Normal Chest resource kit with at least " + SkyWarsLoot.MINIMUM_ITEMS_PER_CHEST + " non-air items."));
                 return null;
             }
             if (!SkyWarsLoot.isUsableResourceKit(skyWarsPremiumResourceKit)) {
-                host.sendMessage(CC.translate("&cSelect a Premium Chest resource kit with at least 7 non-air items."));
+                host.sendMessage(CC.translate("&cSelect a Premium Chest resource kit with at least " + SkyWarsLoot.MINIMUM_ITEMS_PER_CHEST + " non-air items."));
                 return null;
             }
             if (!kit.isSettingEnabled(KitSettingUseFunctionalBlocks.class)) {
@@ -227,6 +227,14 @@ public class EventServiceImpl implements EventService {
             return;
         }
         endEvent(event, null, reason == null ? "Cancelled" : reason);
+    }
+
+    @Override
+    public void handleMatchStartFailure(Match match, String reason) {
+        HostedEvent event = this.matchOwners.remove(match);
+        if (event == null || event.getState() == EventState.ENDED) return;
+        event.getActiveMatches().remove(match);
+        endEvent(event, null, reason);
     }
 
     @Override

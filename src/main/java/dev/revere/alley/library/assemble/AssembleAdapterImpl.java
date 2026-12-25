@@ -11,6 +11,7 @@ import dev.revere.alley.common.animation.AnimationType;
 import dev.revere.alley.common.animation.internal.config.ScoreboardTitleAnimation;
 import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.common.text.CC;
+import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
@@ -149,10 +150,39 @@ public class AssembleAdapterImpl implements AssembleAdapter {
                 lines.add(CC.translate("&e&lClick Join"));
             }
 
-            lines.replaceAll(line -> line.replace("{sidebar}", this.getScoreboardLines(profile)));
+            String sidebar = this.getScoreboardLines(profile);
+            if (sidebar != null && !sidebar.isEmpty()) {
+                int configuredWidth = visibleWidth(sidebar);
+                int contentWidth = lines.stream()
+                        .mapToInt(line -> visibleWidth(line == null ? "" : line.replace("{sidebar}", "")))
+                        .max().orElse(0);
+                int maxWidth = 128;
+                dev.revere.alley.common.version.ClientVersionService versions = AlleyPlugin.getInstance()
+                        .getService(dev.revere.alley.common.version.ClientVersionService.class);
+                if (versions != null && versions.isLegacy113(player)) maxWidth = 32;
+                sidebar = expandSidebar(sidebar, Math.min(maxWidth, Math.max(configuredWidth, contentWidth)));
+            }
+            String resolvedSidebar = sidebar == null ? "" : sidebar;
+            lines.replaceAll(line -> line.replace("{sidebar}", resolvedSidebar));
             return lines;
         }
         return null;
+    }
+
+    private int visibleWidth(String line) {
+        if (line == null || line.isEmpty()) return 0;
+        return ChatColor.stripColor(CC.translate(line)).length();
+    }
+
+    private String expandSidebar(String configured, int width) {
+        String translated = CC.translate(configured);
+        StringBuilder style = new StringBuilder();
+        int index = 0;
+        while (index + 1 < translated.length() && translated.charAt(index) == ChatColor.COLOR_CHAR) {
+            style.append(translated, index, index + 2);
+            index += 2;
+        }
+        return style + "-".repeat(Math.max(1, width));
     }
 
     /**

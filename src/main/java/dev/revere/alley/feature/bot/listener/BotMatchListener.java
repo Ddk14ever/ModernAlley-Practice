@@ -94,6 +94,26 @@ public class BotMatchListener implements Listener {
         // started from PlayerDeathEvent after damage and the death pose exist.
     }
 
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBotCriticalDamage(EntityDamageByEntityEvent event) {
+        if (!(event.getDamager() instanceof Player attacker)) return;
+        BotMatchSession session = service.getSession(attacker);
+        if (session == null) return;
+
+        Boolean selectedCritical = BotMatchSession.getCriticalOverride(attacker);
+        if (selectedCritical == null) return;
+
+        KnockbackManager knockbackManager = AlleyPlugin.getInstance().getService(KnockbackManager.class);
+        if (knockbackManager.usesLegacyCombat(session.getKit())) return;
+
+        boolean naturalCritical = event.isCritical();
+        if (selectedCritical == naturalCritical) return;
+
+        double baseDamage = event.getDamage(EntityDamageEvent.DamageModifier.BASE);
+        event.setDamage(EntityDamageEvent.DamageModifier.BASE,
+                selectedCritical ? baseDamage * 1.5D : baseDamage / 1.5D);
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onAcceptedBotAttack(EntityDamageByEntityEvent event) {
         if (!(event.getDamager() instanceof Player attacker)) return;

@@ -740,12 +740,17 @@ public class MatchBlockListener implements Listener {
         }
         Block clickedBlock = event.getClickedBlock();
         if (clickedBlock == null) return;
-        if (ListenerUtil.isFunctionalBlock(clickedBlock.getType())
-                && !kit.isSettingEnabled(KitSettingUseFunctionalBlocks.class)) {
-            // Only block the block action: buckets, food and block placement still use the item path.
-            event.setUseInteractedBlock(Event.Result.DENY);
-            player.sendMessage(localeService.getString(GameMessagesLocaleImpl.MATCH_CANNOT_INTERACT_DURING_MATCH));
-            return;
+        if (ListenerUtil.isFunctionalBlock(clickedBlock.getType())) {
+            boolean functionalBlocksEnabled = kit.isSettingEnabled(KitSettingUseFunctionalBlocks.class);
+            boolean matchHasStarted = profile.getMatch() == null || profile.getMatch().getState() == MatchState.RUNNING;
+            if (!functionalBlocksEnabled || !matchHasStarted) {
+                // The setting permits functional blocks only after the match
+                // countdown has completed. Item use and block placement remain
+                // handled by their own listeners.
+                event.setUseInteractedBlock(Event.Result.DENY);
+                player.sendMessage(localeService.getString(GameMessagesLocaleImpl.MATCH_CANNOT_INTERACT_DURING_MATCH));
+                return;
+            }
         }
         if (profile.getMatch() == null) return;
         if (profile.getMatch().getKit().isSettingEnabled(KitSettingRaiding.class)) {
