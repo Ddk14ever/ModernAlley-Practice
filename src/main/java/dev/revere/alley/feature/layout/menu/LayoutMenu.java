@@ -4,6 +4,7 @@ import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.library.menu.Button;
 import dev.revere.alley.library.menu.Menu;
 import dev.revere.alley.feature.kit.KitCategory;
+import dev.revere.alley.feature.kit.KitMenuSlots;
 import dev.revere.alley.feature.queue.QueueService;
 import dev.revere.alley.feature.queue.Queue;
 import dev.revere.alley.feature.layout.menu.button.LayoutButton;
@@ -35,14 +36,12 @@ public class LayoutMenu extends Menu {
     public Map<Integer, Button> getButtons(Player player) {
         Map<Integer, Button> buttons = new HashMap<>();
 
-        int slot = 10;
-
-        for (Queue queue : AlleyPlugin.getInstance().getService(QueueService.class).getQueues()) {
-            if (!queue.isRanked() && !queue.isDuos() && queue.getKit().getCategory() == this.kitCategory && queue.getKit().isEditable()) {
-                slot = this.skipIfSlotCrossingBorder(slot);
-                buttons.put(slot++, new LayoutButton(queue.getKit()));
-            }
-        }
+        java.util.List<Queue> queues = AlleyPlugin.getInstance().getService(QueueService.class).getQueues().stream()
+                .filter(queue -> !queue.isRanked() && !queue.isDuos()
+                        && queue.getKit().getCategory() == this.kitCategory && queue.getKit().isEditable())
+                .toList();
+        KitMenuSlots.assign(queues, Queue::getKit, "editor", this.getSize())
+                .forEach((slot, queue) -> buttons.put(slot, new LayoutButton(queue.getKit())));
 
         if (this.kitCategory == KitCategory.NORMAL) {
             buttons.put(40, new LayoutModeSwitcherButton(KitCategory.EXTRA));

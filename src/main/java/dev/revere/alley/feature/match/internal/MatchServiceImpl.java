@@ -225,6 +225,8 @@ public class MatchServiceImpl implements MatchService {
         match.setTeamMatch(teamMatch);
         match.setAffectStatistics(affectStatistics);
         match.setDirectDuel(directDuel);
+        match.setEventMatch(profileA.getGameEvent() != null
+                && profileA.getGameEvent() == profileB.getGameEvent());
 
         this.addMatch(match);
         startMatchWhenArenaReady(match);
@@ -261,6 +263,7 @@ public class MatchServiceImpl implements MatchService {
         Match match = kit.isSettingEnabled(KitSettingGomoku.class)
                 ? new GomokuFFAMatch(matchingQueue, kit, arena, participants)
                 : new FFAMatch(matchingQueue, kit, arena, participants);
+        match.setEventMatch(isEventMatch(participants));
         this.addMatch(match);
         startMatchWhenArenaReady(match);
 
@@ -275,6 +278,16 @@ public class MatchServiceImpl implements MatchService {
                 }
             }
         }
+    }
+
+    private boolean isEventMatch(List<GameParticipant<MatchGamePlayer>> participants) {
+        if (participants.isEmpty()) return false;
+        Profile firstProfile = this.profileService.getProfile(participants.get(0).getLeader().getUuid());
+        if (firstProfile == null || firstProfile.getGameEvent() == null) return false;
+        return participants.stream()
+                .map(GameParticipant::getLeader)
+                .map(player -> this.profileService.getProfile(player.getUuid()))
+                .allMatch(profile -> profile != null && profile.getGameEvent() == firstProfile.getGameEvent());
     }
 
     @Override

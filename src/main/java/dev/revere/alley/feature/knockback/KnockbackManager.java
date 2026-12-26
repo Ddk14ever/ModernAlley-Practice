@@ -367,15 +367,28 @@ public class KnockbackManager implements dev.revere.alley.bootstrap.lifecycle.Se
 
     /** Shared entry point for client, Bot and auto-click melee attacks. */
     public void attack(Player attacker, Entity target) {
+        boolean ownsSnapshot = minemenClubHitRegistration != null
+                && isMinemenClubKnockback(attacker)
+                && target instanceof Player victim
+                && !minemenClubHitRegistration.hasActiveAttack(attacker, victim);
+        if (ownsSnapshot && !minemenClubHitRegistration.beginAttack(attacker, (Player) target)) {
+            minemenClubHitRegistration.finishAttack(attacker);
+            return;
+        }
         if (minemenClubCombat != null && (isMinemenClubKnockback(attacker)
                 || target instanceof Player victim && isMinemenClubKnockback(victim))) {
             try {
                 minemenClubCombat.attack(attacker, target);
             } finally {
+                if (ownsSnapshot) minemenClubHitRegistration.finishAttack(attacker);
                 if (minemenClubListener != null) minemenClubListener.finishAttack(attacker, target);
             }
         } else {
-            attacker.attack(target);
+            try {
+                attacker.attack(target);
+            } finally {
+                if (ownsSnapshot) minemenClubHitRegistration.finishAttack(attacker);
+            }
         }
     }
 

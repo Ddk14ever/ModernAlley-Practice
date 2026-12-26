@@ -11,6 +11,7 @@ import dev.revere.alley.feature.item.CustomItemType;
 import lombok.Getter;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
+import org.bukkit.Sound;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -295,6 +296,11 @@ public class ItemServiceImpl implements ItemService {
                 new PotionEffect(PotionEffectType.ABSORPTION, 20 * 120, 0)  // Absorption I for 2 minutes
                 // 伤害吸收 I，持续 2 分钟
         ).forEach(player::addPotionEffect);
+
+        player.setFoodLevel(Math.min(20, player.getFoodLevel() + 4));
+        player.setSaturation(Math.min(player.getFoodLevel(), player.getSaturation() + 9.6F));
+        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_PLAYER_BURP, 0.5F,
+                0.9F + java.util.concurrent.ThreadLocalRandom.current().nextFloat() * 0.1F);
 
         if (player.getGameMode() == GameMode.CREATIVE) {
             return;

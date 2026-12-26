@@ -15,7 +15,7 @@ public class BotQueueCommand extends BaseCommand {
     @Override
     @CommandData(
             name = "botqueue",
-            aliases = {"botduel", "bots"},
+            aliases = {"botduel"},
             usage = "botqueue",
             description = "Open the bot duel menu."
     )

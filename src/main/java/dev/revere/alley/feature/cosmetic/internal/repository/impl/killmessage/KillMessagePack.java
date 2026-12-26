@@ -36,7 +36,9 @@ public abstract class KillMessagePack extends BaseCosmetic {
      */
     protected abstract String getResourceFileName();
 
-    private void loadMessages() {
+    public void loadMessages() {
+        this.messagesByCause.clear();
+        this.genericMessages = Collections.emptyList();
         String fileName = getResourceFileName();
         if (fileName == null || fileName.isEmpty()) {
             Logger.error("Kill message pack tried to load with empty or null file name. Aborting loading.");

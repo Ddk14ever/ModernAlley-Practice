@@ -37,6 +37,12 @@ public class EmojiServiceImpl implements EmojiService {
 
     @Override
     public void initialize(AlleyContext context) {
+        this.reloadConfiguration();
+    }
+
+    @Override
+    public void reloadConfiguration() {
+        this.emojis.clear();
         this.enabled = this.localeService.getBoolean(SettingsLocaleImpl.SERVER_ESSENTIAL_EMOJI_FEATURE_BOOLEAN);
         if (!enabled) return;
 

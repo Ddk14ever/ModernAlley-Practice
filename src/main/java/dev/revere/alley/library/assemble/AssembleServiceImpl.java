@@ -66,9 +66,6 @@ public class AssembleServiceImpl implements AssembleService {
         this.listeners = new AssembleListener(this);
         this.plugin.getServer().getPluginManager().registerEvents(this.listeners, this.plugin);
 
-        LegacyGlyphs legacyGlyphs = LegacyGlyphs.shared();
-        applyGlyphOverrides(legacyGlyphs);
-
         for (Player player : this.plugin.getServer().getOnlinePlayers()) {
             if (this.callEvents) {
                 AssembleBoardCreateEvent createEvent = new AssembleBoardCreateEvent(player);
@@ -77,6 +74,20 @@ public class AssembleServiceImpl implements AssembleService {
             }
             this.boards.putIfAbsent(player.getUniqueId(), new AssembleBoard(player, this));
         }
+
+        this.reloadConfiguration();
+    }
+
+    @Override
+    public void reloadConfiguration() {
+        if (this.thread != null) this.thread.cancel();
+        if (this.packetTrace != null) {
+            this.packetTrace.disable();
+            this.packetTrace = null;
+        }
+        LegacyGlyphs legacyGlyphs = LegacyGlyphs.shared();
+        legacyGlyphs.resetOverrides();
+        applyGlyphOverrides(legacyGlyphs);
 
         boolean traceLegacy = false;
         try {

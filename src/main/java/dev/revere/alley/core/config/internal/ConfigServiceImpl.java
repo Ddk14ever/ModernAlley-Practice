@@ -9,6 +9,8 @@ import dev.revere.alley.core.config.ConfigService;
 import lombok.Getter;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.configuration.InvalidConfigurationException;
+import java.io.IOException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
@@ -80,7 +82,6 @@ public class ConfigServiceImpl implements ConfigService {
 
     @Override
     public void reloadConfigs() {
-        this.fileConfigurations.clear();
         this.configFiles.clear();
 
         for (String fileName : this.configFileNames) {
@@ -208,12 +209,41 @@ public class ConfigServiceImpl implements ConfigService {
             this.plugin.saveResource(fileName, false);
         }
 
-        FileConfiguration config = YamlConfiguration.loadConfiguration(configFile);
+        // Keep existing references (menus and animations) attached to the reloaded values.
+        FileConfiguration config = this.fileConfigurations.getOrDefault(fileName, new YamlConfiguration());
+        if ("storage/kits.yml".equals(fileName) && config instanceof YamlConfiguration yamlConfiguration) {
+            yamlConfiguration.options().parseComments(true);
+        }
+        try {
+            config.load(configFile);
+        } catch (IOException | InvalidConfigurationException exception) {
+            throw new IllegalStateException("Could not reload configuration: " + fileName, exception);
+        }
+        if ("settings.yml".equals(fileName)) this.migrateDebugSettings(configFile, config);
         if ("menus.yml".equals(fileName)) this.migrateSnapshotRatingLore(configFile, config);
         if ("messages/game-messages.yml".equals(fileName)) this.migrateMatchResultMessages(configFile, config);
         if ("rating.yml".equals(fileName)) this.migrateRatingSettings(configFile, config);
         if ("providers/scoreboard.yml".equals(fileName)) this.migrateEventScoreboard(configFile, config);
         this.fileConfigurations.put(fileName, config);
+    }
+
+    private void migrateDebugSettings(File configFile, FileConfiguration config) {
+        try (InputStream resource = this.plugin.getResource("settings.yml")) {
+            if (resource == null) return;
+            YamlConfiguration defaults = YamlConfiguration.loadConfiguration(
+                    new InputStreamReader(resource, StandardCharsets.UTF_8));
+            boolean changed = false;
+            for (String path : List.of(
+                    "debug.minemenclub-hit-registration",
+                    "debug.projectile-trace")) {
+                if (config.contains(path)) continue;
+                config.set(path, defaults.getBoolean(path, false));
+                changed = true;
+            }
+            if (changed) this.saveConfig(configFile, config);
+        } catch (java.io.IOException exception) {
+            Logger.logException("Could not load missing debug settings.", exception);
+        }
     }
 
     private void migrateEventScoreboard(File configFile, FileConfiguration config) {

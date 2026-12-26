@@ -10,9 +10,14 @@ import dev.revere.alley.feature.cooldown.Cooldown;
 import dev.revere.alley.feature.cooldown.CooldownService;
 import dev.revere.alley.feature.cooldown.CooldownType;
 import dev.revere.alley.feature.explosives.ExplosiveService;
+import dev.revere.alley.feature.bot.BotService;
+import dev.revere.alley.feature.bot.match.BotMatchSession;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingExplosiveImpl;
 import dev.revere.alley.feature.match.Match;
+import dev.revere.alley.feature.match.MatchService;
+import dev.revere.alley.feature.match.MatchState;
 import org.bukkit.GameMode;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
@@ -31,6 +36,7 @@ import org.bukkit.util.Vector;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * @author Remi
@@ -39,6 +45,7 @@ import java.util.Optional;
  */
 public class ExplosiveListener implements Listener {
     private static final String PRACTICE_TNT_METADATA = "PRACTICE_TNT";
+    private static final String PRACTICE_TNT_OWNER_METADATA = "PRACTICE_TNT_OWNER";
     private static final String PRACTICE_FIREBALL_METADATA = "PRACTICE_FIREBALL";
 
     @EventHandler
@@ -75,6 +82,7 @@ public class ExplosiveListener implements Listener {
         if (event.getAction() != Action.RIGHT_CLICK_AIR && event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
 
         event.setCancelled(true);
+        if (match.getState() != MatchState.RUNNING) return;
 
         CooldownType cooldownType = CooldownType.FIREBALL;
         CooldownService cooldownService = AlleyPlugin.getInstance().getService(CooldownService.class);
@@ -96,7 +104,7 @@ public class ExplosiveListener implements Listener {
         ExplosiveService explosiveService = AlleyPlugin.getInstance().getService(ExplosiveService.class);
         Fireball fireball = player.launchProjectile(Fireball.class);
         fireball.setIsIncendiary(false);
-        fireball.setYield(2.0F);
+        fireball.setYield(0.0F);
         fireball.setVelocity(player.getLocation().getDirection().normalize().multiply(explosiveService.getFireballThrowSpeed()));
         fireball.setMetadata(PRACTICE_FIREBALL_METADATA, new FixedMetadataValue(AlleyPlugin.getInstance(), true));
 
@@ -121,6 +129,7 @@ public class ExplosiveListener implements Listener {
         if (match == null || !match.getKit().isSettingEnabled(KitSettingExplosiveImpl.class)) return;
 
         event.setCancelled(true);
+        if (match.getState() != MatchState.RUNNING) return;
 
         if (player.getGameMode() != GameMode.CREATIVE) {
             ItemStack item = event.getItem();
@@ -137,6 +146,8 @@ public class ExplosiveListener implements Listener {
 
         tnt.setFuseTicks(AlleyPlugin.getInstance().getService(ExplosiveService.class).getTntFuseTicks());
         tnt.setMetadata(PRACTICE_TNT_METADATA, new FixedMetadataValue(AlleyPlugin.getInstance(), true));
+        tnt.setMetadata(PRACTICE_TNT_OWNER_METADATA,
+                new FixedMetadataValue(AlleyPlugin.getInstance(), player.getUniqueId().toString()));
     }
 
     @EventHandler
@@ -149,7 +160,7 @@ public class ExplosiveListener implements Listener {
 
         pushNearbyTnt(explosionLocation, fireball);
 
-        handleFireballExplosion(explosionLocation);
+        handleFireballExplosion(fireball, explosionLocation);
         applyPlayerKnockback(fireball, fireball.getLocation());
     }
 
@@ -270,41 +281,41 @@ public class ExplosiveListener implements Listener {
      * Handles the logic for a fireball explosion.
      * 处理火球爆炸的逻辑。
      * <p>
-     * This explosion operates in a spherical radius of 3 blocks and specifically
-     * 此爆炸在半径为3格的球形范围内生效，并专门
-     * targets and destroys only WOOL blocks. It also creates a cosmetic explosion
-     * 瞄准并摧毁羊毛方块。同时还会创建一个装饰性爆炸
-     * for sound and particle effects.
-     * 用于音效和粒子效果。
+     * Creates a cosmetic explosion for sound and particle effects without breaking blocks.
+     * 创建仅用于音效和粒子效果的装饰性爆炸，不破坏方块。
      *
      * @param explosionLocation The central Location where the fireball explosion occurs.
      *                          火球爆炸发生的中心位置。
      */
-    private void handleFireballExplosion(Location explosionLocation) {
-        ExplosiveService explosiveService = AlleyPlugin.getInstance().getService(ExplosiveService.class);
-        double range = explosiveService.getTntExplosionRange();
+    private void handleFireballExplosion(Fireball fireball, Location explosionLocation) {
+        if (!(fireball.getShooter() instanceof Player shooter)) return;
 
-        List<Block> blocksToBreak = new ArrayList<>();
-        int radius = (int) Math.ceil(range);
+        Profile profile = AlleyPlugin.getInstance().getService(ProfileService.class)
+                .getProfile(shooter.getUniqueId());
+        Match match = profile == null ? null : profile.getMatch();
+        BotMatchSession botSession = AlleyPlugin.getInstance().getService(BotService.class).getSession(shooter);
+        if (match != null) {
+            double range = AlleyPlugin.getInstance().getService(ExplosiveService.class).getFireballExplosionRange();
+            int radius = (int) Math.ceil(range);
+            for (int x = -radius; x <= radius; x++) {
+                for (int y = -radius; y <= radius; y++) {
+                    for (int z = -radius; z <= radius; z++) {
+                        Location blockLocation = explosionLocation.clone().add(x, y, z);
+                        if (blockLocation.distanceSquared(explosionLocation) > range * range) continue;
 
-        for (int x = -radius; x <= radius; x++) {
-            for (int y = -radius; y <= radius; y++) {
-                for (int z = -radius; z <= radius; z++) {
-                    Location blockLoc = explosionLocation.clone().add(x, y, z);
-                    if (blockLoc.distance(explosionLocation) <= radius) {
-                        Block block = blockLoc.getBlock();
-                        if (block.getType().name().endsWith("_WOOL")) {
-                            blocksToBreak.add(block);
-                        }
+                        Block block = blockLocation.getBlock();
+                        if (!block.getType().name().endsWith("_WOOL")) continue;
+                        boolean playerPlaced = match.getPlacedBlocks().containsValue(block.getLocation())
+                                || (botSession != null && botSession.isPlayerPlacedBlock(block));
+                        if (!playerPlaced) continue;
+
+                        match.removeBlockFromPlacedBlocksMap(block.getState(), block.getLocation());
+                        if (botSession != null) botSession.removePlayerPlacedBlock(block);
+                        block.setType(Material.AIR);
                     }
                 }
             }
         }
-
-        for (Block block : blocksToBreak) {
-            block.setType(Material.AIR);
-        }
-
         explosionLocation.getWorld().createExplosion(explosionLocation, 0F, false);
     }
 
@@ -329,6 +340,15 @@ public class ExplosiveListener implements Listener {
     private void handleCustomTntExplosion(TNTPrimed tnt, Location explosionLocation) {
         ExplosiveService explosiveService = AlleyPlugin.getInstance().getService(ExplosiveService.class);
         double range = explosiveService.getTntExplosionRange();
+        Player owner = getTntOwner(tnt);
+        Profile ownerProfile = owner == null ? null
+                : AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(owner.getUniqueId());
+        Match match = ownerProfile == null ? null : ownerProfile.getMatch();
+        if (match == null || !isWithinArena(explosionLocation, match)) {
+            match = findMatchAt(explosionLocation);
+        }
+        BotMatchSession botSession = owner == null ? null
+                : AlleyPlugin.getInstance().getService(BotService.class).getSession(owner);
 
         List<Block> blocksToBreak = new ArrayList<>();
         int radius = (int) Math.ceil(range);
@@ -337,11 +357,15 @@ public class ExplosiveListener implements Listener {
             for (int y = -radius; y <= radius; y++) {
                 for (int z = -radius; z <= radius; z++) {
                     Location blockLoc = explosionLocation.clone().add(x, y, z);
-                    if (blockLoc.distance(explosionLocation) <= range) {
+                    if (blockLoc.distanceSquared(explosionLocation) <= range * range) {
                         Block block = blockLoc.getBlock();
                         Material type = block.getType();
+                        boolean matchPlaced = match != null
+                                && match.getPlacedBlocks().containsValue(block.getLocation());
+                        boolean botPlaced = botSession != null && botSession.isPlayerPlacedBlock(block);
 
-                        if (type == Material.OAK_PLANKS || type == Material.END_STONE || type.name().endsWith("_WOOL")) {
+                        if (matchPlaced || botPlaced || type == Material.END_STONE
+                                || type.name().endsWith("_PLANKS")) {
                             blocksToBreak.add(block);
                         }
                     }
@@ -350,6 +374,13 @@ public class ExplosiveListener implements Listener {
         }
 
         for (Block block : blocksToBreak) {
+            boolean botPlaced = botSession != null && botSession.isPlayerPlacedBlock(block);
+            if (match != null && !botPlaced) {
+                match.addBlockToBrokenBlocksMap(block.getState(), block.getLocation());
+            }
+            if (botPlaced) {
+                botSession.removePlayerPlacedBlock(block);
+            }
             block.setType(Material.AIR);
         }
 
@@ -358,5 +389,37 @@ public class ExplosiveListener implements Listener {
         pushNearbyTnt(explosionLocation, tnt);
 
         applyPlayerKnockback(tnt, explosionLocation);
+    }
+
+    private Player getTntOwner(TNTPrimed tnt) {
+        if (!tnt.hasMetadata(PRACTICE_TNT_OWNER_METADATA)) return null;
+        try {
+            UUID ownerId = UUID.fromString(tnt.getMetadata(PRACTICE_TNT_OWNER_METADATA).get(0).asString());
+            return Bukkit.getPlayer(ownerId);
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
+    }
+
+    private Match findMatchAt(Location location) {
+        return AlleyPlugin.getInstance().getService(MatchService.class).getMatches().stream()
+                .filter(match -> match.getState() == MatchState.RUNNING)
+                .filter(match -> isWithinArena(location, match))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private boolean isWithinArena(Location location, Match match) {
+        Location minimum = match.getArena().getMinimum();
+        Location maximum = match.getArena().getMaximum();
+        if (minimum == null || maximum == null || minimum.getWorld() != location.getWorld()
+                || maximum.getWorld() != location.getWorld()) return false;
+
+        return location.getX() >= Math.min(minimum.getX(), maximum.getX())
+                && location.getX() <= Math.max(minimum.getX(), maximum.getX())
+                && location.getY() >= Math.min(minimum.getY(), maximum.getY())
+                && location.getY() <= Math.max(minimum.getY(), maximum.getY())
+                && location.getZ() >= Math.min(minimum.getZ(), maximum.getZ())
+                && location.getZ() <= Math.max(minimum.getZ(), maximum.getZ());
     }
 }

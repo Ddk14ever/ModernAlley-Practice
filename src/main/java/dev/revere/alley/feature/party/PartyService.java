@@ -15,6 +15,8 @@ import java.util.UUID;
  * @date 2/07/2025
  */
 public interface PartyService extends Service {
+    void reloadConfiguration();
+
     /**
      * Gets a list of all currently active parties.
      * 获取所有当前活跃的队伍列表。

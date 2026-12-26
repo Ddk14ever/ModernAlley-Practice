@@ -1,6 +1,7 @@
 package dev.revere.alley.feature.knockback.minemen;
 
 import dev.revere.alley.AlleyPlugin;
+import dev.revere.alley.common.DebugSettings;
 import dev.revere.alley.core.profile.Profile;
 import dev.revere.alley.core.profile.ProfileService;
 import dev.revere.alley.feature.knockback.KnockbackManager;
@@ -26,6 +27,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.logging.Logger;
 
 /** Club damage acceptance and the end-of-attack sword-block transition. */
 public final class MinemenClubCombatListener implements Listener {
@@ -33,6 +35,7 @@ public final class MinemenClubCombatListener implements Listener {
     private final Supplier<LegacyCombatService> legacy;
     private final Map<UUID, MinemenClubDamageWindow> windows = new HashMap<>();
     private final Map<EntityDamageEvent, Attempt> attempts = new IdentityHashMap<>();
+    private final Logger logger = AlleyPlugin.getInstance().getLogger();
 
     public MinemenClubCombatListener(KnockbackManager manager) {
         this(manager, () -> {
@@ -70,8 +73,10 @@ public final class MinemenClubCombatListener implements Listener {
         MinemenClubDamageWindow window = windows.computeIfAbsent(victim.getUniqueId(),
                 ignored -> new MinemenClubDamageWindow(victim.getLastDamage()));
         boolean supplement = manager.wasInsideHurtResistanceWindow(victim);
-        MinemenClubDamageWindow.Hit hit = window.evaluate(event.getDamage(), supplement);
+        double incomingDamage = event.getDamage();
+        MinemenClubDamageWindow.Hit hit = window.evaluate(incomingDamage, supplement);
         if (!hit.accepted()) {
+            logDamage("prepare_cancel_window", event, victim, hit, incomingDamage, false);
             event.setCancelled(true);
             return;
         }
@@ -81,6 +86,7 @@ public final class MinemenClubCombatListener implements Listener {
         boolean blocking = sword && legacy.isBlocking(victim.getUniqueId()) && blockable(event);
         MinemenClubDamageModifiers.rebuild(event, hit.damage(), sword, blocking);
         attempts.put(event, new Attempt(victim, window, hit, blocking));
+        logDamage("prepare_accept", event, victim, hit, incomingDamage, false);
     }
 
     private boolean blockable(EntityDamageEvent event) {
@@ -93,8 +99,24 @@ public final class MinemenClubCombatListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void finishDamage(EntityDamageEvent event) {
         Attempt attempt = attempts.remove(event);
-        if (attempt == null || event.isCancelled() || !eligible(attempt.victim())
-                || windows.get(attempt.victim().getUniqueId()) != attempt.window()) return;
+        if (attempt == null) {
+            if (DebugSettings.isEnabled("debug.minemenclub-hit-registration")
+                    && event instanceof EntityDamageByEntityEvent byEntity
+                    && byEntity.getDamager() instanceof Player attacker
+                    && event.getEntity() instanceof Player victim && eligible(victim)) {
+                logger.info("[MinemenClubDebug][damage] stage=finish_without_attempt victim="
+                        + victim.getName() + " attacker=" + attacker.getName()
+                        + " cancelled=" + event.isCancelled()
+                        + " cause=" + event.getCause() + " damage=" + event.getDamage());
+            }
+            return;
+        }
+        if (event.isCancelled() || !eligible(attempt.victim())
+                || windows.get(attempt.victim().getUniqueId()) != attempt.window()) {
+            logDamage("finish_cancelled_or_stale", event, attempt.victim(), attempt.hit(),
+                    event.getDamage(), true);
+            return;
+        }
         Player victim = attempt.victim();
         attempt.window().accept(attempt.hit());
         // Intentional zero-damage game modes still accept a hit. They must retain
@@ -109,11 +131,18 @@ public final class MinemenClubCombatListener implements Listener {
                 victim.playSound(victim.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1.0F, 0.8F);
             }
         }
+        logDamage("finish_accept", event, victim, attempt.hit(), event.getDamage(), true);
     }
 
     public void attack(Player attacker, Entity target) {
         if (manager.isMinemenClubKnockback(attacker) && target instanceof Player player
-                && !manager.canMinemenClubAttack(attacker, player)) return;
+                && !manager.canMinemenClubAttack(attacker, player)) {
+            if (DebugSettings.isEnabled("debug.minemenclub-hit-registration")) {
+                logger.info("[MinemenClubDebug][attack] rejected attacker=" + attacker.getName()
+                        + " victim=" + player.getName() + " stage=combat_listener");
+            }
+            return;
+        }
         Player victim = target instanceof Player player && eligible(player) ? player : null;
         MinemenClubDamageWindow window = victim == null ? null
                 : windows.computeIfAbsent(victim.getUniqueId(),
@@ -123,6 +152,10 @@ public final class MinemenClubCombatListener implements Listener {
         // accepts/rejects the corrected amount before damage, counts or velocity.
         if (victim != null && manager.isInsideHurtResistanceWindow(victim)) victim.setLastDamage(0.0D);
         try {
+            if (DebugSettings.isEnabled("debug.minemenclub-hit-registration")) {
+                logger.info("[MinemenClubDebug][attack] native_begin attacker=" + attacker.getName()
+                        + " target=" + target.getName() + " tick=" + org.bukkit.Bukkit.getCurrentTick());
+            }
             attacker.attack(target);
         } finally {
             if (victim != null && eligible(victim) && windows.get(victim.getUniqueId()) == window) {
@@ -131,7 +164,28 @@ public final class MinemenClubCombatListener implements Listener {
                 victim.setLastDamage(window.lastDamage());
             }
             if (manager.isMinemenClubKnockback(attacker)) clearBlocking(attacker);
+            if (DebugSettings.isEnabled("debug.minemenclub-hit-registration")) {
+                logger.info("[MinemenClubDebug][attack] native_end attacker=" + attacker.getName()
+                        + " target=" + target.getName() + " victimHealth="
+                        + (target instanceof Player player ? player.getHealth() : "n/a")
+                        + " tick=" + org.bukkit.Bukkit.getCurrentTick());
+            }
         }
+    }
+
+    private void logDamage(String stage, EntityDamageEvent event, Player victim,
+                           MinemenClubDamageWindow.Hit hit, double eventDamage, boolean finished) {
+        if (!DebugSettings.isEnabled("debug.minemenclub-hit-registration")) return;
+        String attacker = event instanceof EntityDamageByEntityEvent byEntity
+                ? byEntity.getDamager().getName() + "/" + byEntity.getDamager().getUniqueId() : "none";
+        logger.info("[MinemenClubDebug][damage] stage=" + stage + " victim=" + victim.getName()
+                + " attacker=" + attacker + " cause=" + event.getCause()
+                + " cancelled=" + event.isCancelled() + " incoming=" + eventDamage
+                + " hitRaw=" + hit.raw() + " hitDamage=" + hit.damage()
+                + " supplement=" + hit.supplement() + " accepted=" + hit.accepted()
+                + " final=" + event.getFinalDamage() + " health=" + victim.getHealth()
+                + " noDamageTicks=" + victim.getNoDamageTicks() + " finished=" + finished
+                + " tick=" + org.bukkit.Bukkit.getCurrentTick());
     }
 
     public void clearBlocking(Player player) {

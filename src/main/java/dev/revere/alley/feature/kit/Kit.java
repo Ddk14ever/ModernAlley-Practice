@@ -30,6 +30,11 @@ public class Kit {
     private boolean enabled;
     private boolean editable;
 
+    private int duelMenuSlot;
+    private int unrankedMenuSlot;
+    private int rankedMenuSlot;
+    private int editorMenuSlot;
+
     private Material icon;
     private int durability;
     private ItemStack iconItem; // full ItemStack with NBT/data components (1.21+ potion fix)
@@ -96,6 +101,10 @@ public class Kit {
 
         this.enabled = false;
         this.editable = true;
+        this.duelMenuSlot = -1;
+        this.unrankedMenuSlot = -1;
+        this.rankedMenuSlot = -1;
+        this.editorMenuSlot = -1;
 
         this.category = category;
 
@@ -149,6 +158,25 @@ public class Kit {
         return item;
     }
 
+    public int getMenuSlot(String menu) {
+        return switch (menu.toLowerCase(java.util.Locale.ROOT)) {
+            case "duel" -> this.duelMenuSlot;
+            case "unranked" -> this.unrankedMenuSlot;
+            case "ranked" -> this.rankedMenuSlot;
+            case "editor" -> this.editorMenuSlot;
+            default -> -1;
+        };
+    }
+
+    public void setMenuSlot(String menu, int slot) {
+        switch (menu.toLowerCase(java.util.Locale.ROOT)) {
+            case "duel" -> this.duelMenuSlot = slot;
+            case "unranked" -> this.unrankedMenuSlot = slot;
+            case "ranked" -> this.rankedMenuSlot = slot;
+            case "editor" -> this.editorMenuSlot = slot;
+        }
+    }
+
     /** Captures the kit used by one match so editor changes apply to future matches. */
     public Kit copyForMatch() {
         Kit copy = new Kit(this.name, this.displayName, this.description, this.disclaimer,
@@ -156,6 +184,10 @@ public class Kit {
                 copyItems(this.items), copyItems(this.armor), copyItems(this.editorItems));
         copy.enabled = this.enabled;
         copy.editable = this.editable;
+        copy.duelMenuSlot = this.duelMenuSlot;
+        copy.unrankedMenuSlot = this.unrankedMenuSlot;
+        copy.rankedMenuSlot = this.rankedMenuSlot;
+        copy.editorMenuSlot = this.editorMenuSlot;
         copy.iconItem = this.iconItem == null ? null : this.iconItem.clone();
         copy.offhand = this.offhand == null ? null : this.offhand.clone();
         copy.ffaArenaName = this.ffaArenaName;

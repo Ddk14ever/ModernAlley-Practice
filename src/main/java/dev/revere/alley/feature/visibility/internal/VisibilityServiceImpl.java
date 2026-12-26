@@ -6,6 +6,8 @@ import dev.revere.alley.common.logger.Logger;
 import dev.revere.alley.core.profile.Profile;
 import dev.revere.alley.core.profile.ProfileService;
 import dev.revere.alley.core.profile.enums.ProfileState;
+import dev.revere.alley.feature.match.Match;
+import dev.revere.alley.feature.match.MatchState;
 import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
 import dev.revere.alley.feature.visibility.VisibilityService;
 import org.bukkit.entity.Player;
@@ -128,8 +130,14 @@ public class VisibilityServiceImpl implements VisibilityService {
      * @param viewerProfile The profile of the viewer.
      */
     private void handlePlayingCase(Player viewer, Player target, Profile viewerProfile, Profile targetProfile) {
-        if (viewerProfile.getMatch() == null) {
+        Match match = viewerProfile.getMatch();
+        if (match == null) {
             viewer.hidePlayer(target);
+            return;
+        }
+
+        if (isMatchEndLoser(match, viewer)) {
+            this.handleSpectatingCase(viewer, target, viewerProfile);
             return;
         }
 
@@ -138,12 +146,17 @@ public class VisibilityServiceImpl implements VisibilityService {
             return;
         }
 
-        if (targetProfile.getMatch() == null || !viewerProfile.getMatch().equals(targetProfile.getMatch())) {
+        if (targetProfile.getMatch() == null || !match.equals(targetProfile.getMatch())) {
             viewer.hidePlayer(target);
             return;
         }
 
-        MatchGamePlayer targetGamePlayer = viewerProfile.getMatch().getFromAllGamePlayers(target);
+        MatchGamePlayer targetGamePlayer = match.getFromAllGamePlayers(target);
+        if (isMatchEndLoser(match, target)) {
+            viewer.hidePlayer(target);
+            return;
+        }
+
         if (targetProfile.getMatch().getSpectators().contains(target.getUniqueId())) {
             viewer.hidePlayer(target);
             return;
@@ -160,6 +173,17 @@ public class VisibilityServiceImpl implements VisibilityService {
         }
 
         viewer.showPlayer(target);
+    }
+
+    private boolean isMatchEndLoser(Match match, Player player) {
+        if (match.getState() != MatchState.ENDING_MATCH) return false;
+        MatchGamePlayer gamePlayer = match.getFromAllGamePlayers(player);
+        if (gamePlayer == null || !(gamePlayer.isDead() || gamePlayer.isEliminated())) return false;
+
+        return match.getParticipants().stream()
+                .filter(participant -> participant.getAllPlayers().stream()
+                        .anyMatch(member -> member.getUuid().equals(player.getUniqueId())))
+                .anyMatch(participant -> participant.isAllDead() || participant.isAllEliminated());
     }
 
 

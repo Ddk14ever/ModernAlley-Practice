@@ -9,6 +9,7 @@ import com.comphenix.protocol.events.PacketEvent;
 import com.comphenix.protocol.events.ScheduledPacket;
 import com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent;
 import dev.revere.alley.AlleyPlugin;
+import dev.revere.alley.common.DebugSettings;
 import dev.revere.alley.common.version.ClientVersionService;
 import dev.revere.alley.feature.item.listener.GrapplingHookListener;
 import org.bukkit.entity.FishHook;
@@ -96,7 +97,7 @@ final class LegacyProjectileSpawnPackets extends PacketAdapter implements Listen
         if (entityId == null || !this.projectiles.contains(entityId)) return;
 
         int protocol = versions.getProtocol(event.getPlayer());
-        if (Boolean.getBoolean("alley.debug.projectile-packets")) {
+        if (DebugSettings.isEnabled("debug.projectile-trace")) {
             getPlugin().getLogger().info("[ProjectileTrace] player=" + event.getPlayer().getName()
                     + " protocol=" + protocol + " entity=" + entityId
                     + " packet=" + event.getPacketType() + " data=" + packet.getHandle());
@@ -108,8 +109,10 @@ final class LegacyProjectileSpawnPackets extends PacketAdapter implements Listen
             Set<Integer> dropped = this.droppedPositionSyncs.computeIfAbsent(
                     event.getPlayer().getUniqueId(), ignored -> ConcurrentHashMap.newKeySet());
             if (dropped.add(entityId)) {
-                getPlugin().getLogger().info("[ProjectileTrace] SKIPPED first ENTITY_POSITION_SYNC player="
-                        + event.getPlayer().getName() + " protocol=" + protocol + " entity=" + entityId);
+                if (DebugSettings.isEnabled("debug.projectile-trace")) {
+                    getPlugin().getLogger().info("[ProjectileTrace] SKIPPED first ENTITY_POSITION_SYNC player="
+                            + event.getPlayer().getName() + " protocol=" + protocol + " entity=" + entityId);
+                }
                 event.setCancelled(true);
                 return;
             }

@@ -73,7 +73,7 @@ public class LayoutSelectRoleKitMenu extends Menu {
             }
 
             return new ItemBuilder(this.kit.getIconItemOrDefault())
-                    .name(this.role.getDisplayName() + " Kit &7(" + this.kit.getDisplayName() + ")")
+                    .name(this.role.getDisplayName() + " Kit &7(" + this.kit.getMenuTitle() + ")")
                     .lore(
                             CC.MENU_BAR,
                             "&aClick to edit.",

@@ -334,7 +334,10 @@ public class BotServiceImpl implements BotService {
             return false;
         }
 
-        Arena arena = AlleyPlugin.getInstance().getService(ArenaService.class).getRandomArena(kit);
+        ArenaService arenaService = AlleyPlugin.getInstance().getService(ArenaService.class);
+        List<Arena> candidates = arenaService.getMatchArenaTemplates(kit);
+        Arena arena = candidates.isEmpty() ? null : arenaService.selectArenaWithPotentialTemporaryCopy(
+                candidates.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(candidates.size())));
         if (arena == null || arena.getPos1() == null || arena.getPos2() == null) {
             player.sendMessage(CC.translate("&cThere are no available arenas for this kit."));
             return false;

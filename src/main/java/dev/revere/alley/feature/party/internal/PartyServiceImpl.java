@@ -100,6 +100,11 @@ public class PartyServiceImpl implements PartyService {
     }
     @Override
     public void initialize(AlleyContext context) {
+        this.reloadConfiguration();
+    }
+
+    @Override
+    public void reloadConfiguration() {
         this.chatFormat = this.localeService.getString(SettingsLocaleImpl.SERVER_CHAT_FORMAT_PARTY);
     }
 

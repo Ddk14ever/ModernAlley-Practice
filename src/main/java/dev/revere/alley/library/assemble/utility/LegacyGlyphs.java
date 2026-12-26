@@ -39,6 +39,11 @@ public final class LegacyGlyphs {
      * @param overrides replacement entries; keys must be single characters
      *                  覆盖项；键必须是单个字符
      */
+    public void resetOverrides() {
+        this.replacements.clear();
+        this.replacements.putAll(DEFAULTS);
+    }
+
     public void applyOverrides(Map<String, String> overrides) {
         if (overrides == null || overrides.isEmpty()) return;
         overrides.forEach((key, value) -> {

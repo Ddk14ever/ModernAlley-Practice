@@ -10,6 +10,7 @@ import com.comphenix.protocol.events.PacketEvent;
 import com.comphenix.protocol.wrappers.EnumWrappers;
 import com.comphenix.protocol.wrappers.WrappedEnumEntityUseAction;
 import dev.revere.alley.AlleyPlugin;
+import dev.revere.alley.common.DebugSettings;
 import dev.revere.alley.feature.knockback.KnockbackManager;
 import org.bukkit.Bukkit;
 import org.bukkit.FluidCollisionMode;
@@ -31,6 +32,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.logging.Logger;
 
 /** Player-target attack packets use Club's acceptance before modern range checks. */
 public final class MinemenClubHitRegistration implements Listener {
@@ -39,7 +41,10 @@ public final class MinemenClubHitRegistration implements Listener {
     // Only this snapshot and the epoch are read by the defensive async fallback.
     private final Map<UUID, Player> active = new ConcurrentHashMap<>();
     private final AtomicLong epoch = new AtomicLong();
+    private final Map<UUID, AttackSnapshot> activeSnapshots = new HashMap<>();
+    private final Logger logger = AlleyPlugin.getInstance().getLogger();
     private final PacketAdapter packets;
+    private final PacketAdapter particlePackets;
 
     public MinemenClubHitRegistration(KnockbackManager manager) {
         this.manager = manager;
@@ -50,14 +55,38 @@ public final class MinemenClubHitRegistration implements Listener {
                 receiveAttack(event);
             }
         };
+        this.particlePackets = new PacketAdapter(AlleyPlugin.getInstance(), ListenerPriority.MONITOR,
+                List.of(PacketType.Play.Server.WORLD_PARTICLES)) {
+            @Override
+            public void onPacketSending(PacketEvent event) {
+                if (!DebugSettings.isEnabled("debug.minemenclub-hit-registration")) return;
+                if (!manager.isMinemenClubKnockback(event.getPlayer())) return;
+                String particle = particleName(event.getPacket());
+                if (particle == null) return;
+                String lower = particle.toLowerCase(java.util.Locale.ROOT);
+                if (lower.contains("crit") || lower.contains("hit") || lower.contains("sweep")
+                        || lower.contains("damage")) {
+                    Double x = event.getPacket().getDoubles().readSafely(0);
+                    Double y = event.getPacket().getDoubles().readSafely(1);
+                    Double z = event.getPacket().getDoubles().readSafely(2);
+                    logger.info("[MinemenClubDebug][particle] viewer=" + event.getPlayer().getName()
+                            + " particle=" + particle + " position="
+                            + (x == null || y == null || z == null ? "unknown"
+                            : String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f", x, y, z))
+                            + " tick=" + Bukkit.getCurrentTick());
+                }
+            }
+        };
     }
 
     public void enable() {
         ProtocolLibrary.getProtocolManager().addPacketListener(packets);
+        ProtocolLibrary.getProtocolManager().addPacketListener(particlePackets);
     }
 
     public void disable() {
         ProtocolLibrary.getProtocolManager().removePacketListener(packets);
+        ProtocolLibrary.getProtocolManager().removePacketListener(particlePackets);
         clear();
         active.clear();
     }
@@ -89,7 +118,15 @@ public final class MinemenClubHitRegistration implements Listener {
                 Entity target = ProtocolLibrary.getProtocolManager()
                         .getEntityFromID(attacker.getWorld(), entityId);
                 if (target instanceof Player victim) {
-                    manager.attack(attacker, victim);
+                    if (!beginAttack(attacker, victim)) {
+                        finishAttack(attacker);
+                        return;
+                    }
+                    try {
+                        manager.attack(attacker, victim);
+                    } finally {
+                        finishAttack(attacker);
+                    }
                 } else {
                     // Keep the native behaviour for non-player targets; filters
                     // are disabled so the fallback cannot intercept itself.
@@ -104,7 +141,15 @@ public final class MinemenClubHitRegistration implements Listener {
         // Cancel even rejected player attacks: otherwise the modern path could
         // accept them, or execute an accepted attack a second time.
         event.setCancelled(true);
-        manager.attack(attacker, victim);
+        if (!beginAttack(attacker, victim)) {
+            finishAttack(attacker);
+            return;
+        }
+        try {
+            manager.attack(attacker, victim);
+        } finally {
+            finishAttack(attacker);
+        }
     }
 
     private boolean isAttack(PacketContainer packet) {
@@ -114,10 +159,43 @@ public final class MinemenClubHitRegistration implements Listener {
     }
 
     public boolean canAttack(Player attacker, Player victim) {
+        AttackSnapshot active = activeSnapshots.get(attacker.getUniqueId());
+        if (active != null && active.tick() == Bukkit.getCurrentTick()
+                && active.victim().equals(victim.getUniqueId())) {
+            return active.accepted();
+        }
+        Decision decision = evaluate(attacker, victim);
+        logDecision(attacker, victim, decision);
+        return decision.accepted();
+    }
+
+    public boolean hasActiveAttack(Player attacker, Player victim) {
+        AttackSnapshot snapshot = activeSnapshots.get(attacker.getUniqueId());
+        return snapshot != null && snapshot.tick() == Bukkit.getCurrentTick()
+                && snapshot.victim().equals(victim.getUniqueId());
+    }
+
+    /** Captures the target once for a packet attack and shares it with PreAttack and NMS. */
+    public boolean beginAttack(Player attacker, Player victim) {
+        Decision decision = evaluate(attacker, victim);
+        AttackSnapshot snapshot = new AttackSnapshot(victim.getUniqueId(), decision.target(),
+                decision.accepted(), decision.reason(), Bukkit.getCurrentTick());
+        activeSnapshots.put(attacker.getUniqueId(), snapshot);
+        logDecision(attacker, victim, decision);
+        return decision.accepted();
+    }
+
+    public void finishAttack(Player attacker) {
+        activeSnapshots.remove(attacker.getUniqueId());
+    }
+
+    private Decision evaluate(Player attacker, Player victim) {
         if (attacker.equals(victim) || attacker.getWorld() != victim.getWorld()
                 || attacker.isDead() || victim.isDead() || !attacker.isValid() || !victim.isValid()
                 || attacker.isSleeping() || attacker.getGameMode() == GameMode.SPECTATOR
-                || victim.getGameMode() == GameMode.SPECTATOR || !attacker.canSee(victim)) return false;
+                || victim.getGameMode() == GameMode.SPECTATOR || !attacker.canSee(victim)) {
+            return new Decision(false, victim.getLocation().clone(), "basic_state_or_visibility");
+        }
         Location target = victim.getLocation();
         // Club excludes custom (Bot) connections on either side from rewinding.
         if (!manager.getPlayerData(attacker).isServerControlled()
@@ -125,8 +203,45 @@ public final class MinemenClubHitRegistration implements Listener {
             MinemenClubPositionHistory positions = history.get(victim.getUniqueId());
             if (positions != null) target = positions.rewind(target, attacker.getPing(), System.currentTimeMillis());
         }
-        return acceptsDistance(attacker.getLocation().distanceSquared(target),
-                hasLineOfSight(attacker.getEyeLocation(), victim.getLocation(), victim.getEyeHeight()));
+        boolean visible = hasLineOfSight(attacker.getEyeLocation(), target, victim.getEyeHeight());
+        double distanceSquared = attacker.getLocation().distanceSquared(target);
+        boolean accepted = acceptsDistance(distanceSquared, visible);
+        return new Decision(accepted, target, accepted
+                ? "accepted" : (!visible ? "line_of_sight" : "distance"), distanceSquared, visible);
+    }
+
+    private void logDecision(Player attacker, Player victim, Decision decision) {
+        if (!DebugSettings.isEnabled("debug.minemenclub-hit-registration")) return;
+        logger.info("[MinemenClubDebug][hit] attacker=" + attacker.getName()
+                + " victim=" + victim.getName() + " accepted=" + decision.accepted()
+                + " reason=" + decision.reason() + " distanceSq=" + decision.distanceSquared()
+                + " visible=" + decision.visible() + " target=" + format(decision.target())
+                + " attackerPos=" + format(attacker.getLocation()) + " ping=" + attacker.getPing()
+                + " tick=" + Bukkit.getCurrentTick());
+    }
+
+    private String particleName(PacketContainer packet) {
+        try {
+            if (packet.getNewParticles().size() > 0) {
+                Object value = packet.getNewParticles().readSafely(0);
+                return value == null ? null : value.toString();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (packet.getParticles().size() > 0) {
+                Object value = packet.getParticles().readSafely(0);
+                return value == null ? null : value.toString();
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private String format(Location location) {
+        return location.getWorld().getName() + ":"
+                + String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f",
+                location.getX(), location.getY(), location.getZ());
     }
 
     static boolean acceptsDistance(double squaredDistance, boolean visible) {
@@ -166,6 +281,7 @@ public final class MinemenClubHitRegistration implements Listener {
     public void clearPlayer(UUID player) {
         epoch.incrementAndGet();
         history.remove(player);
+        activeSnapshots.remove(player);
     }
 
     public void removePlayer(UUID player) {
@@ -176,5 +292,17 @@ public final class MinemenClubHitRegistration implements Listener {
     public void clear() {
         epoch.incrementAndGet();
         history.clear();
+        activeSnapshots.clear();
+    }
+
+    private record Decision(boolean accepted, Location target, String reason,
+                            double distanceSquared, boolean visible) {
+        private Decision(boolean accepted, Location target, String reason) {
+            this(accepted, target, reason, Double.NaN, false);
+        }
+    }
+
+    private record AttackSnapshot(UUID victim, Location target, boolean accepted,
+                                  String reason, long tick) {
     }
 }

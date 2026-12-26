@@ -20,6 +20,8 @@ public interface EmojiService extends Service {
 
     boolean isEnabled();
 
+    void reloadConfiguration();
+
     /**
      * Gets the format for a specific emoji by its identifier (e.g., ":)").
      *

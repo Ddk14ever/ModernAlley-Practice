@@ -1,6 +1,7 @@
 package dev.revere.alley.feature.leaderboard.internal;
 
 import com.mongodb.client.MongoCollection;
+import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.feature.kit.KitService;
 import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.bootstrap.AlleyContext;
@@ -74,14 +75,19 @@ public class LeaderboardServiceImpl implements LeaderboardService {
 
     @Override
     public void initialize(AlleyContext context) {
-        this.monthlyZoneId = resolveMonthlyZoneId();
+        this.reloadConfiguration();
         this.forceRecalculateAll();
+    }
 
+    @Override
+    public void reloadConfiguration() {
+        this.monthlyZoneId = resolveMonthlyZoneId();
+        if (this.updateTask != null) this.updateTask.cancel();
         long refreshMinutes = Math.max(1L,
                 this.configService.getSettingsConfig().getLong("leaderboards.database-refresh-minutes", 5L));
         long refreshTicks = refreshMinutes * 60L * 20L;
         this.updateTask = new LeaderboardUpdateTask(this)
-                .runTaskTimerAsynchronously(context.getPlugin(), refreshTicks, refreshTicks);
+                .runTaskTimerAsynchronously(AlleyPlugin.getInstance(), refreshTicks, refreshTicks);
     }
 
     @Override

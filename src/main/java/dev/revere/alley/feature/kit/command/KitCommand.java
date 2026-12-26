@@ -4,6 +4,7 @@ import dev.revere.alley.common.text.CC;
 import dev.revere.alley.common.text.ClickableUtil;
 import dev.revere.alley.core.locale.internal.impl.message.GlobalMessagesLocaleImpl;
 import dev.revere.alley.feature.kit.KitCategory;
+import dev.revere.alley.feature.kit.KitMenuSlots;
 import dev.revere.alley.feature.kit.KitService;
 import dev.revere.alley.feature.kit.setting.KitSettingService;
 import dev.revere.alley.feature.knockback.KnockbackManager;
@@ -31,7 +32,7 @@ public class KitCommand extends BaseCommand {
             "seteditable", "seticon", "setinventory", "getinventory", "extraitems",
             "addpotion", "clearpotions", "removepotion",
             "saveall", "save", "setraidingrolekit", "removeraidingrolekit",
-            "setmenutitle", "setprofile", "resetlayouts", "setbotmode"
+            "setmenutitle", "setprofile", "resetlayouts", "setbotmode", "setslot"
     );
 
     private static final List<String> KIT_VALUE_SUB_COMMANDS = List.of(
@@ -39,7 +40,7 @@ public class KitCommand extends BaseCommand {
             "description", "setdisclaimer", "displayname", "seteditable", "seticon",
             "setinventory", "getinventory", "extraitems", "addpotion", "removepotion",
             "clearpotions", "setmenutitle", "setprofile", "resetlayouts", "save",
-            "setraidingrolekit", "removeraidingrolekit", "setbotmode"
+            "setraidingrolekit", "removeraidingrolekit", "setbotmode", "setslot"
     );
 
     @CompleterData(name = "kit")
@@ -74,6 +75,7 @@ public class KitCommand extends BaseCommand {
                 case "setprofile" -> this.plugin.getService(KnockbackManager.class).getProfiles()
                         .forEach(profile -> completion.add(profile.getName()));
                 case "setbotmode" -> completion.addAll(List.of("melee", "potpvp", "builduhc", "gomoku"));
+                case "setslot" -> completion.addAll(List.of("duel", "unranked", "ranked", "editor"));
                 case "setraidingrolekit", "removeraidingrolekit" -> Arrays.stream(BaseRaiderRole.values())
                         .forEach(role -> completion.add(role.name().toLowerCase()));
                 default -> { }
@@ -89,6 +91,27 @@ public class KitCommand extends BaseCommand {
 
         if (args.length == 4 && args[0].equalsIgnoreCase("setsetting")) {
             completion.addAll(List.of("true", "false"));
+        }
+
+        if (args.length == 4 && args[0].equalsIgnoreCase("setslot")) {
+            completion.add("-1");
+            if (args.length >= 3) {
+                var kit = this.plugin.getService(KitService.class).getKit(args[1]);
+                if (kit != null) {
+                    int menuSize = switch (args[2].toLowerCase()) {
+                        case "duel" -> 54;
+                        case "unranked" -> kit.getCategory() == KitCategory.EXTRA ? 36 : 45;
+                        case "ranked" -> 45;
+                        case "editor" -> kit.getCategory() == KitCategory.EXTRA ? 36 : 45;
+                        default -> 0;
+                    };
+                    for (int slot = 0; slot < menuSize; slot++) {
+                        if (KitMenuSlots.isContentSlot(slot, menuSize)) {
+                            completion.add(String.valueOf(slot));
+                        }
+                    }
+                }
+            }
         }
 
         return completion;
@@ -180,6 +203,7 @@ public class KitCommand extends BaseCommand {
                     " &6│ &6/kit removeraidingrolekit &8(&7kitName&8) &8(&7role&8) &8(&7roleKitName&8) &7| Remove raiding role kit"
             },
             {
+                    " &6│ &6/kit setslot &8(&7kitName&8) &8(&7duel/unranked/ranked/editor&8) &8(&7slot/-1&8) &7| Set a kit's menu slot",
                     " &6│ &6/kit resetlayouts &8(&7kitName&8) &7| Reset all profile layouts",
                     " &6│ &6/kit saveall &7| Save all kits",
                     " &6│ &6/kit save &8(&7kitName&8) &7| Save a kit"

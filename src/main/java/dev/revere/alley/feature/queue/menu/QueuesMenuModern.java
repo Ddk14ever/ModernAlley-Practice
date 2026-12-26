@@ -6,6 +6,7 @@ import dev.revere.alley.library.menu.Menu;
 import dev.revere.alley.feature.kit.KitService;
 import dev.revere.alley.feature.kit.Kit;
 import dev.revere.alley.feature.kit.KitCategory;
+import dev.revere.alley.feature.kit.KitMenuSlots;
 import dev.revere.alley.feature.bot.BotService;
 import dev.revere.alley.feature.queue.QueueService;
 import dev.revere.alley.feature.queue.Queue;
@@ -119,23 +120,23 @@ public class QueuesMenuModern extends Menu {
         int slot = 10;
         switch (profile.getQueueType()) {
             case UNRANKED:
-                for (Queue queue : AlleyPlugin.getInstance().getService(QueueService.class).getQueues()) {
-                    if (!queue.isRanked() && !queue.isDuos() && queue.getKit().getCategory() == KitCategory.NORMAL) {
-                        slot = this.skipIfSlotCrossingBorder(slot);
-                        buttons.put(slot++, new UnrankedButton(queue));
-                    }
-                }
+                java.util.List<Queue> unrankedQueues = AlleyPlugin.getInstance().getService(QueueService.class).getQueues().stream()
+                        .filter(queue -> !queue.isRanked() && !queue.isDuos() && queue.getKit().isEnabled()
+                                && queue.getKit().getCategory() == KitCategory.NORMAL)
+                        .toList();
+                KitMenuSlots.assign(unrankedQueues, Queue::getKit, "unranked", this.getSize())
+                        .forEach((queueSlot, queue) -> buttons.put(queueSlot, new UnrankedButton(queue)));
 
                 buttons.put(40, new QueueModeSwitcherButton(QueueType.UNRANKED, KitCategory.EXTRA));
 
                 break;
             case RANKED:
-                for (Queue queue : AlleyPlugin.getInstance().getService(QueueService.class).getQueues()) {
-                    if (queue.isRanked() && queue.getKit().getCategory() == KitCategory.NORMAL) {
-                        slot = this.skipIfSlotCrossingBorder(slot);
-                        buttons.put(slot++, new RankedButton(queue));
-                    }
-                }
+                java.util.List<Queue> rankedQueues = AlleyPlugin.getInstance().getService(QueueService.class).getQueues().stream()
+                        .filter(queue -> queue.isRanked() && queue.getKit().isEnabled()
+                                && queue.getKit().getCategory() == KitCategory.NORMAL)
+                        .toList();
+                KitMenuSlots.assign(rankedQueues, Queue::getKit, "ranked", this.getSize())
+                        .forEach((queueSlot, queue) -> buttons.put(queueSlot, new RankedButton(queue)));
 
                 break;
             case BOTS:

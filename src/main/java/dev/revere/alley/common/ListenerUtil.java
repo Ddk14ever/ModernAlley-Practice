@@ -201,6 +201,7 @@ public class ListenerUtil {
      */
     public boolean isBedFightProtectedBlock(Material material) {
         return bedFightProtectedBlocks.contains(material)
+            || material.name().endsWith("_PLANKS")
             || material.name().endsWith("_WOOL")
             || material.name().endsWith("_BED");
     }
@@ -210,8 +211,7 @@ public class ListenerUtil {
      * 床战保护方块材质列表。
      */
     private final List<Material> bedFightProtectedBlocks = Arrays.asList(
-            Material.END_STONE,
-            Material.OAK_PLANKS
+            Material.END_STONE
     );
 
     /**

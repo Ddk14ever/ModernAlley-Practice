@@ -1,1 +1,4 @@
+# Optional 0-based chest inventory slots under kits.<kit-name>.menu-slots.
+# Use an interior slot (not a border slot); -1 uses the next available position.
+# The unranked slot is also used by the Extra Modes menu for EXTRA kits.
 kits: [ ]

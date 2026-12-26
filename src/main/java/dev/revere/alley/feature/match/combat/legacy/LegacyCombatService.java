@@ -6,6 +6,7 @@ import dev.revere.alley.feature.knockback.KnockbackManager;
 import dev.revere.alley.feature.kit.setting.types.combat.*;
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.BlocksAttacks;
+import io.papermc.paper.datacomponent.item.UseEffects;
 import org.bukkit.Bukkit;
 import org.bukkit.GameRule;
 import org.bukkit.Material;
@@ -36,6 +37,8 @@ public class LegacyCombatService {
     // blocks_attacks component uses the shield warmup (5 ticks / 0.25s).
     private static final BlocksAttacks LEGACY_SWORD_BLOCKS_ATTACKS =
             BlocksAttacks.blocksAttacks().blockDelaySeconds(0.0F).build();
+    private static final UseEffects LEGACY_SWORD_USE_EFFECTS =
+            UseEffects.useEffects().canSprint(false).speedMultiplier(0.3F).build();
     private final Set<UUID> swordBlockKB = ConcurrentHashMap.newKeySet();
     private final Set<UUID> oldFood = ConcurrentHashMap.newKeySet();
     private final Set<UUID> oldOffhand = ConcurrentHashMap.newKeySet();
@@ -167,18 +170,24 @@ public class LegacyCombatService {
     // ---- blocks_attacks ----
     public void applyBlockableToSwords(Player p) {
         for (ItemStack i : p.getInventory().getContents())
-            if (i != null && isSword(i.getType()))
+            if (i != null && isSword(i.getType())) {
                 i.setData(DataComponentTypes.BLOCKS_ATTACKS, LEGACY_SWORD_BLOCKS_ATTACKS);
+                i.setData(DataComponentTypes.USE_EFFECTS, LEGACY_SWORD_USE_EFFECTS);
+            }
     }
     public void removeBlockableFromSwords(Player p) {
         for (ItemStack i : p.getInventory().getContents())
-            if (i != null && isSword(i.getType()) && i.hasData(DataComponentTypes.BLOCKS_ATTACKS))
+            if (i != null && isSword(i.getType()) && i.hasData(DataComponentTypes.BLOCKS_ATTACKS)) {
                 i.unsetData(DataComponentTypes.BLOCKS_ATTACKS);
+                i.unsetData(DataComponentTypes.USE_EFFECTS);
+            }
     }
     public void onHeldSword(Player p, ItemStack item) {
         if (!hasSwordBlockKB(p.getUniqueId())) return;
-        if (item != null && isSword(item.getType()))
+        if (item != null && isSword(item.getType())) {
             item.setData(DataComponentTypes.BLOCKS_ATTACKS, LEGACY_SWORD_BLOCKS_ATTACKS);
+            item.setData(DataComponentTypes.USE_EFFECTS, LEGACY_SWORD_USE_EFFECTS);
+        }
     }
 
     // ---- Attack cooldown ----

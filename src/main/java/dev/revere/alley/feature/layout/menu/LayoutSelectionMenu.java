@@ -35,7 +35,7 @@ public final class LayoutSelectionMenu extends Menu {
 
     @Override
     public String getTitle(Player player) {
-        return CC.translate("&6&l" + kit.getDisplayName() + " &8— Layouts");
+        return CC.translate(kit.getMenuTitle() + " &8— Layouts");
     }
 
     @Override

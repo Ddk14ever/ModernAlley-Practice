@@ -35,7 +35,7 @@ public class KitEditMenu extends Menu {
 
     @Override
     public String getTitle(Player player) {
-        return "&6&lEditing: " + this.kit.getDisplayName();
+        return "&6&lEditing: " + this.kit.getMenuTitle();
     }
 
     @Override
@@ -115,7 +115,7 @@ public class KitEditMenu extends Menu {
             ItemStack base = this.kit.getIconItem() != null
                     ? this.kit.getIconItem().clone() : new ItemStack(this.kit.getIcon());
             return new ItemBuilder(base)
-                    .name("&6&lKit Icon: " + this.kit.getDisplayName())
+                    .name("&6&lKit Icon: " + this.kit.getMenuTitle())
                     .durability(this.kit.getDurability())
                     .lore(
                             CC.MENU_BAR,

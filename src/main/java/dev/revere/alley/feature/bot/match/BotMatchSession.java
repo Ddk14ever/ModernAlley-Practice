@@ -19,10 +19,12 @@ import dev.revere.alley.feature.combat.CombatService;
 import dev.revere.alley.feature.hotbar.HotbarService;
 import dev.revere.alley.feature.hotbar.HotbarType;
 import dev.revere.alley.feature.kit.Kit;
+import dev.revere.alley.feature.kit.KitService;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingBreakArenaBlocksImpl;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingBuildImpl;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingDisableSwimmingImpl;
 import dev.revere.alley.feature.kit.setting.types.mechanic.KitSettingVoidDeathImpl;
+import dev.revere.alley.feature.kit.setting.types.mode.KitSettingBed;
 import dev.revere.alley.feature.kit.setting.types.mode.KitSettingLives;
 import dev.revere.alley.feature.kit.setting.types.mode.KitSettingSpleef;
 import dev.revere.alley.feature.kit.setting.types.mode.KitSettingSumo;
@@ -39,6 +41,7 @@ import dev.revere.alley.feature.match.combat.legacy.LegacyHitboxes;
 import dev.revere.alley.feature.match.combat.legacy.LegacyProjectileData;
 import dev.revere.alley.feature.match.internal.MatchServiceImpl;
 import dev.revere.alley.feature.match.internal.types.DefaultMatch;
+import dev.revere.alley.feature.match.internal.types.BedMatch;
 import dev.revere.alley.feature.match.internal.types.LivesMatch;
 import dev.revere.alley.feature.match.model.GameParticipant;
 import dev.revere.alley.feature.match.model.internal.MatchGamePlayer;
@@ -83,6 +86,10 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
+import dev.revere.alley.feature.event.skywars.SkyWarsLoot;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -101,8 +108,7 @@ public final class BotMatchSession {
     private static final int GOLDEN_APPLE_USE_TICKS = 32;
     private static final int BUFF_POTION_USE_TICKS = 32;
     private static final int BLOCK_HIT_USE_TICKS = 10;
-    private static final double BLOCK_HIT_MOVEMENT_SCALE = 0.2D;
-    private static final double BLOCK_HIT_MOVEMENT_STEP = 0.2D;
+    private static final double BLOCK_HIT_MOVEMENT_SCALE = 0.3D;
     /** A received Legacy KB must actually lift the Bot before it can arm a crit retry. */
     private static final double LEGACY_CRIT_MIN_UPWARD_KB = 0.08D;
     /** Do not retain a stale airborne-combat marker after the normal jump arc has ended. */
@@ -150,6 +156,7 @@ public final class BotMatchSession {
     private final boolean debug;
     private final BotSkinProperty botSkinProfile;
     private final Map<Location, BlockState> changedBlocks = new LinkedHashMap<>();
+    private final Set<Location> playerPlacedBlocks = ConcurrentHashMap.newKeySet();
     private final List<Projectile> spawnedProjectiles = new java.util.ArrayList<>();
 
     private NativeBotPlayer nativeBot;
@@ -273,9 +280,13 @@ public final class BotMatchSession {
     }
 
     public boolean start() {
-        if (this.arena instanceof StandAloneArena standalone
-                && !standalone.getSpawnReadyFuture().isDone()) {
-            standalone.getSpawnReadyFuture().whenComplete((ignored, throwable) ->
+        CompletableFuture<Void> ready = this.arena instanceof StandAloneArena standalone
+                ? (SkyWarsLoot.hasResourceKitConfiguration(this.kit)
+                    ? CompletableFuture.allOf(standalone.getSpawnReadyFuture(), standalone.getFullPasteFuture())
+                    : standalone.getSpawnReadyFuture())
+                : CompletableFuture.completedFuture(null);
+        if (!ready.isDone() || ready.isCompletedExceptionally()) {
+            ready.whenComplete((ignored, throwable) ->
                     Bukkit.getScheduler().runTask(AlleyPlugin.getInstance(), () -> {
                         // Leaving while the arena is loading must not spawn a late Bot.
                         if (this.ended || this.service.getSession(this.player) != this) return;
@@ -321,6 +332,15 @@ public final class BotMatchSession {
         if (this.ended || this.service.getSession(this.player) != this || !player.isOnline()
                 || currentProfile == null || currentProfile.getState() != ProfileState.LOBBY
                 || currentProfile.getMatch() != null || currentProfile.getQueueProfile() != null) return false;
+        if (this.arena instanceof StandAloneArena standalone && standalone.isSkyWarsArena()
+                && SkyWarsLoot.hasResourceKitConfiguration(this.kit)) {
+            SkyWarsLoot.ResourceKits resources = SkyWarsLoot.resolveResourceKits(this.kit,
+                    AlleyPlugin.getInstance().getService(KitService.class));
+            if (!resources.isUsable()
+                    || SkyWarsLoot.populateAllChests(standalone, resources.normal(), resources.premium()) == 0) {
+                return false;
+            }
+        }
         this.originalWalkSpeed = player.getWalkSpeed();
         PlayerUtil.reset(player, true, true);
         Profile humanProfile = AlleyPlugin.getInstance().getService(ProfileService.class).getProfile(player.getUniqueId());
@@ -383,6 +403,8 @@ public final class BotMatchSession {
         Match createdMatch;
         if (this.aiMode == BotAiMode.GOMOKU) {
             createdMatch = new DefaultMatch(queue, this.kit, this.arena, false, human, computer);
+        } else if (this.kit.isSettingEnabled(KitSettingBed.class)) {
+            createdMatch = new BedMatch(queue, this.kit, this.arena, false, human, computer);
         } else if (this.kit.isSettingEnabled(KitSettingLives.class)) {
             createdMatch = new LivesMatch(queue, this.kit, this.arena, false, human, computer);
         } else {
@@ -1044,7 +1066,7 @@ public final class BotMatchSession {
         Vector offset = target.toVector().subtract(bot.getLocation().toVector()).setY(0.0D);
         boolean movingForward = offset.lengthSquared()
                 >= difficulty.getCombatDistance() * difficulty.getCombatDistance();
-        boolean canSprint = movingForward
+        boolean canSprint = movingForward && !this.blockHitActive
                 && this.ticks >= this.legacySprintResumeTick
                 && this.legacyForwardInput >= 0.8D;
 
@@ -1536,8 +1558,8 @@ public final class BotMatchSession {
 
         this.blockHitActive = true;
         this.blockHitUntilTick = this.ticks + BLOCK_HIT_USE_TICKS;
-        this.blockHitMovementScale = approach(this.blockHitMovementScale,
-                BLOCK_HIT_MOVEMENT_SCALE, BLOCK_HIT_MOVEMENT_STEP);
+        this.blockHitMovementScale = BLOCK_HIT_MOVEMENT_SCALE;
+        nativeBot.scaleMovementInput(BLOCK_HIT_MOVEMENT_SCALE);
         // finishBotBlockHit arms the W-tap extra explicitly; a tracker stop here
         // would count the same reset twice and inflate the next hit's knockback.
         dropBotSprint();
@@ -1557,9 +1579,7 @@ public final class BotMatchSession {
             finishBotBlockHit();
         }
 
-        double targetScale = this.blockHitActive ? BLOCK_HIT_MOVEMENT_SCALE : 1.0D;
-        this.blockHitMovementScale = approach(this.blockHitMovementScale,
-                targetScale, BLOCK_HIT_MOVEMENT_STEP);
+        this.blockHitMovementScale = this.blockHitActive ? BLOCK_HIT_MOVEMENT_SCALE : 1.0D;
     }
 
     private void finishBotBlockHit() {
@@ -1568,6 +1588,7 @@ public final class BotMatchSession {
 
         boolean completedReset = this.ticks >= this.blockHitUntilTick;
         this.blockHitActive = false;
+        this.blockHitMovementScale = 1.0D;
         this.blockHitUntilTick = 0;
         LegacyCombatService legacyCombat = getLegacyCombatService();
         if (legacyCombat != null && bot != null) {
@@ -2564,6 +2585,7 @@ public final class BotMatchSession {
 
     public void onBotLifeRespawn() {
         bot.getInventory().setArmorContents(cloneItems(kit.getArmor()));
+        matchContext.applyColorKit(bot);
         selectCombatItem();
         syncBotEquipment();
         this.legacyMovementInitialized = false;
@@ -2581,7 +2603,12 @@ public final class BotMatchSession {
                 || lives.getState() != MatchState.RUNNING) return false;
 
         MatchGamePlayer fallen = lives.getFromAllGamePlayers(victim);
-        return fallen != null && !fallen.isEliminated() && fallen.getData().getLives() > 1;
+        if (fallen == null || fallen.isEliminated()) return false;
+        if (this.kit.isSettingEnabled(KitSettingBed.class)) {
+            var participant = lives.getParticipant(victim);
+            return participant != null && !participant.isBedBroken();
+        }
+        return fallen.getData().getLives() > 1;
     }
 
     public void handleNaturalDeath(Player victim, EntityDamageEvent.DamageCause cause) {
@@ -2896,11 +2923,29 @@ public final class BotMatchSession {
 
     public void recordPlacedBlock(BlockState originalState) {
         changedBlocks.putIfAbsent(originalState.getLocation(), originalState);
+        playerPlacedBlocks.add(originalState.getLocation());
+    }
+
+    public boolean isPlayerPlacedBlock(Block block) {
+        return playerPlacedBlocks.contains(block.getLocation());
+    }
+
+    public void removePlayerPlacedBlock(Block block) {
+        playerPlacedBlocks.remove(block.getLocation());
     }
 
     public boolean canBreak(Block block) {
         Location location = block.getLocation();
         if (changedBlocks.containsKey(location)) return true;
+        Material type = block.getType();
+        if (kit.isSettingEnabled(KitSettingBed.class)
+                && (type == Material.END_STONE
+                || type.name().endsWith("_PLANKS")
+                || type.name().endsWith("_WOOL")
+                || type.name().endsWith("_BED"))) {
+            changedBlocks.put(location, block.getState());
+            return true;
+        }
         if (!kit.isSettingEnabled(KitSettingBreakArenaBlocksImpl.class)) return false;
         changedBlocks.put(location, block.getState());
         return true;
@@ -2913,6 +2958,7 @@ public final class BotMatchSession {
     private void restoreBlocks() {
         changedBlocks.values().stream().toList().reversed().forEach(state -> state.update(true, false));
         changedBlocks.clear();
+        playerPlacedBlocks.clear();
     }
 
     private void deleteTemporaryArena() {

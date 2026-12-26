@@ -48,6 +48,7 @@ import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.*;
 import org.bukkit.inventory.ItemStack;
 
@@ -385,6 +386,10 @@ public class MatchListener implements Listener {
     @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
         Player player = (Player) event.getWhoClicked();
+        if (isWaitingForMatchRespawn(player)) {
+            event.setCancelled(true);
+            return;
+        }
         if (event.getClickedInventory() == null) return;
 
         ProfileService profileService = AlleyPlugin.getInstance().getService(ProfileService.class);
@@ -399,6 +404,10 @@ public class MatchListener implements Listener {
     @EventHandler
     private void onPlayerDropItem(PlayerDropItemEvent event) {
         Player player = event.getPlayer();
+        if (isWaitingForMatchRespawn(player)) {
+            event.setCancelled(true);
+            return;
+        }
         ProfileService profileService = AlleyPlugin.getInstance().getService(ProfileService.class);
         Profile profile = profileService.getProfile(player.getUniqueId());
 
@@ -457,6 +466,10 @@ public class MatchListener implements Listener {
     @EventHandler
     private void onPlayerItemConsume(PlayerItemConsumeEvent event) {
         Player player = event.getPlayer();
+        if (isWaitingForMatchRespawn(player)) {
+            event.setCancelled(true);
+            return;
+        }
         ProfileService profileService = AlleyPlugin.getInstance().getService(ProfileService.class);
         Profile profile = profileService.getProfile(player.getUniqueId());
         if (profile.getState() != ProfileState.PLAYING) {
@@ -469,6 +482,37 @@ public class MatchListener implements Listener {
             // player already had so only the newly produced bottle is removed.
             scheduleGlassBottleCleanup(player, countGlassBottles(player));
         }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    private void onRespawnWaitInteract(PlayerInteractEvent event) {
+        if (isWaitingForMatchRespawn(event.getPlayer())) event.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    private void onRespawnWaitEntityInteract(PlayerInteractEntityEvent event) {
+        if (isWaitingForMatchRespawn(event.getPlayer())) event.setCancelled(true);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    private void onRespawnWaitInventoryDrag(InventoryDragEvent event) {
+        if (event.getWhoClicked() instanceof Player player && isWaitingForMatchRespawn(player)) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    private void onRespawnWaitHandSwap(PlayerSwapHandItemsEvent event) {
+        if (isWaitingForMatchRespawn(event.getPlayer())) event.setCancelled(true);
+    }
+
+    private boolean isWaitingForMatchRespawn(Player player) {
+        Profile profile = AlleyPlugin.getInstance().getService(ProfileService.class)
+                .getProfile(player.getUniqueId());
+        Match match = profile == null || profile.getState() != ProfileState.PLAYING
+                ? null : profile.getMatch();
+        MatchGamePlayer gamePlayer = match == null ? null : match.getFromAllGamePlayers(player);
+        return gamePlayer != null && (gamePlayer.isDead() || gamePlayer.isEliminated());
     }
 
     /**

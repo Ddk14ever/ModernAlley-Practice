@@ -8,6 +8,8 @@ import dev.revere.alley.bootstrap.lifecycle.Service;
  * @date 2/07/2025
  */
 public interface ExplosiveService extends Service {
+    void reloadConfiguration();
+
     /**
      * Gets the configured knockback range of TNT explosions.
      * 获取配置的TNT爆炸击退范围。

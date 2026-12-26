@@ -16,6 +16,8 @@ import java.util.List;
  * @date 2/07/2025
  */
 public interface LeaderboardService extends Service {
+    void reloadConfiguration();
+
     /**
      * Gets the sorted leaderboard data for a specific kit and type.
      * 获取指定职业装备和类型的已排序排行榜数据。

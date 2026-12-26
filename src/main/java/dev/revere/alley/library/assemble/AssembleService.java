@@ -12,6 +12,8 @@ import java.util.UUID;
  * @date 2/07/2025
  */
 public interface AssembleService extends Service {
+    void reloadConfiguration();
+
     /**
      * Gets the map of all active scoreboard instances.
      * 获取所有活跃的记分板实例的映射。

@@ -25,7 +25,7 @@ public class LayoutButton extends Button {
     @Override
     public ItemStack getButtonItem(Player player) {
         return new ItemBuilder(this.kit.getIconItemOrDefault())
-                .name("&6&l" + this.kit.getDisplayName())
+                .name(this.kit.getMenuTitle())
                 .durability(this.kit.getDurability())
                 .lore(CC.MENU_BAR, "&aClick to manage layouts.", CC.MENU_BAR)
                 .hideMeta().build();

@@ -28,6 +28,7 @@ public class ExplosiveServiceImpl implements ExplosiveService {
     private final LocaleService localeService;
 
     private boolean enabled;
+    private ExplosiveListener listener;
 
     private double horizontalFireballKnockback;
     private double verticalFireballKnockback;
@@ -56,11 +57,19 @@ public class ExplosiveServiceImpl implements ExplosiveService {
 
     @Override
     public void initialize(AlleyContext context) {
+        this.reloadConfiguration();
+    }
+
+    @Override
+    public void reloadConfiguration() {
         this.enabled = this.localeService.getBoolean(SettingsLocaleImpl.EXPLOSIVE_ENABLED);
 
-        if (this.enabled) {
-            this.assignValues();
+        this.assignValues();
+        if (this.enabled && this.listener == null) {
             this.registerListener();
+        } else if (!this.enabled && this.listener != null) {
+            org.bukkit.event.HandlerList.unregisterAll(this.listener);
+            this.listener = null;
         }
     }
 
@@ -88,6 +97,7 @@ public class ExplosiveServiceImpl implements ExplosiveService {
     }
 
     private void registerListener() {
-        this.plugin.getServer().getPluginManager().registerEvents(new ExplosiveListener(), this.plugin);
+        this.listener = new ExplosiveListener();
+        this.plugin.getServer().getPluginManager().registerEvents(this.listener, this.plugin);
     }
 }

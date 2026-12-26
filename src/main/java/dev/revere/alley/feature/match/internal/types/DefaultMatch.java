@@ -108,8 +108,8 @@ public class DefaultMatch extends Match {
         super(queue, kit, arena, ranked);
         this.participantA = participantA;
         this.participantB = participantB;
-        this.teamAColor = ChatColor.BLUE;
-        this.teamBColor = ChatColor.RED;
+        this.teamAColor = ChatColor.RED;
+        this.teamBColor = ChatColor.BLUE;
     }
 
     @Override
@@ -174,8 +174,8 @@ public class DefaultMatch extends Match {
         }
 
         final InventoryUtil.TeamColor colorToApply = (participant == this.getParticipantA())
-                ? InventoryUtil.TeamColor.BLUE
-                : InventoryUtil.TeamColor.RED;
+                ? InventoryUtil.TeamColor.RED
+                : InventoryUtil.TeamColor.BLUE;
 
         participant.getPlayers().stream()
                 .map(MatchGamePlayer::getTeamPlayer)

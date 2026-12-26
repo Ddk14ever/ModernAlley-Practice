@@ -70,9 +70,11 @@ public final class LegacyTablist implements Service {
                     // The login maxPlayers field controls 1.7's fixed Tab grid.
                     // Changing server.properties or Player Info names cannot fix
                     // a grid already established for this connection.
-                    Object rewritten = LegacyTablistLayout.withDisplaySlots(event.getPacket().getHandle(), displaySlots);
+                    int currentSlots = LegacyTablistLayout.normalizeSlots(
+                            locale.getInt(VisualsLocaleImpl.TAB_LIST_LEGACY_DISPLAY_SLOTS));
+                    Object rewritten = LegacyTablistLayout.withDisplaySlots(event.getPacket().getHandle(), currentSlots);
                     event.setPacket(new PacketContainer(PacketType.Play.Server.LOGIN, rewritten));
-                    plugin.getLogger().info("[LegacyTablist] Applied login display limit=" + displaySlots
+                    plugin.getLogger().info("[LegacyTablist] Applied login display limit=" + currentSlots
                             + " for " + event.getPlayer().getName());
                 } catch (RuntimeException exception) {
                     warn(exception);

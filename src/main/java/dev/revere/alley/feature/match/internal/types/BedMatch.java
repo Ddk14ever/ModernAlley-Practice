@@ -1,7 +1,10 @@
 package dev.revere.alley.feature.match.internal.types;
 
+import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.common.ListenerUtil;
 import dev.revere.alley.common.PlayerUtil;
+import dev.revere.alley.feature.bot.BotService;
+import dev.revere.alley.feature.bot.match.BotMatchSession;
 import dev.revere.alley.common.reflect.ReflectionService;
 import dev.revere.alley.common.reflect.internal.types.TitleReflectionServiceImpl;
 import dev.revere.alley.core.locale.LocaleService;
@@ -26,7 +29,7 @@ import java.util.List;
  * @project Alley
  * @since 21/05/2025
  */
-public class BedMatch extends DefaultMatch {
+public class BedMatch extends LivesMatch {
 
     /**
      * Constructor for the MatchBedImpl class.
@@ -76,7 +79,9 @@ public class BedMatch extends DefaultMatch {
             gamePlayer.setEliminated(true);
         }
 
-        super.handleParticipant(player, gamePlayer);
+        // Bed matches do not consume the finite lives used by LivesMatch. The
+        // intact bed is the respawn resource; losing it makes the next death fatal.
+        gamePlayer.setDead(true);
     }
 
     @Override
@@ -108,6 +113,11 @@ public class BedMatch extends DefaultMatch {
         this.giveLoadout(player, this.getKit());
         this.applyColorKit(player);
         this.completeRespawn(player);
+
+        if (player.getUniqueId().equals(this.getBotPlayerId())) {
+            BotMatchSession session = AlleyPlugin.getInstance().getService(BotService.class).getSession(player);
+            if (session != null) session.onBotLifeRespawn();
+        }
     }
 
     /**

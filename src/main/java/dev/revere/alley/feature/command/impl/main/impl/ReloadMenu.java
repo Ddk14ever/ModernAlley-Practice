@@ -2,6 +2,16 @@ package dev.revere.alley.feature.command.impl.main.impl;
 
 import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.common.item.ItemBuilder;
+import dev.revere.alley.common.animation.AnimationService;
+import dev.revere.alley.common.animation.internal.config.TextAnimation;
+import dev.revere.alley.feature.cosmetic.CosmeticService;
+import dev.revere.alley.feature.cosmetic.internal.repository.impl.killmessage.KillMessagePack;
+import dev.revere.alley.feature.emoji.EmojiService;
+import dev.revere.alley.feature.explosives.ExplosiveService;
+import dev.revere.alley.feature.ffa.FFAService;
+import dev.revere.alley.feature.party.PartyService;
+import dev.revere.alley.feature.leaderboard.LeaderboardService;
+import dev.revere.alley.library.assemble.AssembleService;
 import dev.revere.alley.common.text.CC;
 import dev.revere.alley.core.config.ConfigService;
 import dev.revere.alley.feature.arena.ArenaService;
@@ -90,6 +100,17 @@ public final class ReloadMenu extends Menu {
 
         // 3) Services that cache YAML-derived data in memory.
         plugin.getService(ChallengeService.class).reloadDefinitions();
+        plugin.getService(EmojiService.class).reloadConfiguration();
+        plugin.getService(PartyService.class).reloadConfiguration();
+        plugin.getService(ExplosiveService.class).reloadConfiguration();
+        plugin.getService(AnimationService.class).getConfigAnimations().forEach(TextAnimation::reloadConfiguration);
+        plugin.getService(AssembleService.class).reloadConfiguration();
+        plugin.getService(LeaderboardService.class).reloadConfiguration();
+        plugin.getService(CosmeticService.class).getRepositories().values().forEach(repository ->
+                repository.getCosmetics().stream()
+                        .filter(KillMessagePack.class::isInstance)
+                        .map(KillMessagePack.class::cast)
+                        .forEach(KillMessagePack::loadMessages));
 
         plugin.getService(KitService.class).loadKits();
         plugin.getService(BaseRaidingService.class).loadRaidingKitMappings();
@@ -99,11 +120,12 @@ public final class ReloadMenu extends Menu {
         arenaService.loadArenas();
         arenaService.refreshCaches();
         plugin.getService(FFASpawnService.class).loadCuboid();
+        plugin.getService(FFAService.class).reloadFFAKits();
 
         plugin.getService(BotService.class).reloadProfiles();
-        plugin.getService(TitleService.class).reloadTitles();
         plugin.getService(LevelService.class).reloadLevels();
         plugin.getService(DivisionService.class).reloadDivisions();
+        plugin.getService(TitleService.class).reloadTitles();
         plugin.getService(HotbarService.class).reloadHotbars();
         plugin.getService(ItemService.class).reloadItems();
         plugin.getService(FilterService.class).reloadFilteredWords();

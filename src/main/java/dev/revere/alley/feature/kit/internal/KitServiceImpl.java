@@ -121,6 +121,11 @@ public class KitServiceImpl implements KitService {
 
             kit.setEnabled(config.getBoolean(key + ".enabled"));
             kit.setEditable(config.getBoolean(key + ".editable"));
+            kit.setMenuSlot("duel", config.getInt(key + ".menu-slots.duel", -1));
+            kit.setMenuSlot("unranked", config.getInt(key + ".menu-slots.unranked", -1));
+            kit.setMenuSlot("ranked", config.getInt(key + ".menu-slots.ranked", -1));
+            kit.setMenuSlot("editor", config.getInt(key + ".menu-slots.editor", -1));
+            configChanged |= this.ensureMenuSlotComments(config, key);
             kit.setKnockbackProfile(config.getString(key + ".knockback-profile"));
             kit.setHideAndSeekSeekerKit(config.getString(key + ".hide-and-seek.seeker-kit", ""));
             kit.setHideAndSeekHiderKit(config.getString(key + ".hide-and-seek.hider-kit", ""));
@@ -528,6 +533,11 @@ public class KitServiceImpl implements KitService {
         config.set(key + ".menu-title", kit.getMenuTitle());
         config.set(key + ".enabled", kit.isEnabled());
         config.set(key + ".editable", kit.isEditable());
+        config.set(key + ".menu-slots.duel", kit.getMenuSlot("duel"));
+        config.set(key + ".menu-slots.unranked", kit.getMenuSlot("unranked"));
+        config.set(key + ".menu-slots.ranked", kit.getMenuSlot("ranked"));
+        config.set(key + ".menu-slots.editor", kit.getMenuSlot("editor"));
+        this.ensureMenuSlotComments(config, key);
         config.set(key + ".category", kit.getCategory().name());
         config.set(key + ".icon.material", kit.getIcon().name());
         config.set(key + ".icon.durability", kit.getDurability());
@@ -552,5 +562,23 @@ public class KitServiceImpl implements KitService {
         config.set(key + ".editor-items", Serializer.serializeItemStack(kit.getEditorItems()));
         config.set(key + ".offhand", kit.getOffhand() != null && kit.getOffhand().getType() != Material.AIR ?
                 Serializer.serializeItemStack(new ItemStack[]{kit.getOffhand()}) : null);
+    }
+
+    private boolean ensureMenuSlotComments(FileConfiguration config, String key) {
+        String path = key + ".menu-slots";
+        boolean changed = false;
+        for (String menu : List.of("duel", "unranked", "ranked", "editor")) {
+            String slotPath = path + "." + menu;
+            if (!config.contains(slotPath)) {
+                config.set(slotPath, -1);
+                changed = true;
+            }
+            if (config.getComments(slotPath).isEmpty()) {
+                config.setComments(slotPath, List.of("Menu slot for the " + menu + " kit menu.",
+                        "Use -1 to let the menu choose the next available slot."));
+                changed = true;
+            }
+        }
+        return changed;
     }
 }

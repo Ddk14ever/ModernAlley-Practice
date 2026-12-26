@@ -24,8 +24,8 @@ import java.util.concurrent.ThreadLocalRandom;
  * Bukkit block and inventory access in this class must run on the server thread.
  */
 public final class SkyWarsLoot {
-    public static final int MINIMUM_ITEMS_PER_CHEST = 5;
-    public static final int MAXIMUM_ITEMS_PER_CHEST = 14;
+    public static final int MINIMUM_ITEMS_PER_CHEST = 4;
+    public static final int MAXIMUM_ITEMS_PER_CHEST = 7;
 
     private SkyWarsLoot() {
     }

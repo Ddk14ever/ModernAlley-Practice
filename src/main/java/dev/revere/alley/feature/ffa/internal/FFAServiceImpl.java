@@ -52,7 +52,7 @@ public class FFAServiceImpl implements FFAService {
 
     @Override
     public void shutdown(AlleyContext context) {
-        this.matches.forEach(match -> match.getPlayers().forEach(ffaPlayer -> {
+        this.matches.forEach(match -> new ArrayList<>(match.getPlayers()).forEach(ffaPlayer -> {
             Player player = ffaPlayer.getPlayer();
             if (player != null) {
                 match.leave(player);

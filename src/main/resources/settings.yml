@@ -43,16 +43,16 @@ explosive:
   values:
     fireball:
       # The affected radius of the explosion measured in blocks.
-      explosion-range: 3.0
+      explosion-range: 5.0
       # The horizontal knockback multiplier applied to entities hit by the explosion.
-      horizontal-kb: 2.5
+      horizontal-kb: 2.7
       # The speed at which the fireball is thrown.
       throw-speed: 0.7
       # The vertical knockback multiplier applied to entities hit by the explosion.
-      vertical-kb: 2.2
+      vertical-kb: 2.1
     tnt:
       # The affected radius of the explosion measured in blocks.
-      explosion-range: 3.0
+      explosion-range: 6.0
       # The fuse duration in ticks before the TNT explodes.
       fuse-ticks: 60
 
@@ -61,8 +61,8 @@ game:
   portal-radius: 5
   # Blocked commands during matches
   blocked-commands:
-    - kill
-    - tp
+    - botqueue
+    - duel
   # the amount of lives each player will have (such as pearlfight)
   lives-per-game: 3
   # Remove non-player entities in the arena and this many blocks beyond its X/Z bounds.
@@ -149,3 +149,9 @@ sounds:
 mvp-music:
   pack-host: 127.0.0.1:xxxxx   #"你的公网域名或IP+公网端口"    # 默认 127.0.0.1:8123
   pack-port: 8123                 # 默认 8123
+
+debug:
+  # Diagnostic logs for MinemenClub hit checks, damage decisions and particles.
+  minemenclub-hit-registration: false
+  # Logs projectile packet tracing, including skipped ENTITY_POSITION_SYNC packets.
+  projectile-trace: false

@@ -145,6 +145,7 @@ public abstract class Match {
 
     private boolean teamMatch;
     private boolean directDuel;
+    private boolean eventMatch;
     private UUID duelRematchToken;
     private boolean affectStatistics = true;
     private boolean deathFeedbackWarningLogged;
@@ -191,7 +192,7 @@ public abstract class Match {
 
     /** Bot combat ratings are informational and do not enable persistent win/loss or Elo updates. */
     public boolean supportsMatchRating() {
-        return (this.getParticipants().size() > 1 && (this.affectStatistics || this.teamMatch
+        return (this.getParticipants().size() > 1 && (this.affectStatistics || this.teamMatch || this.directDuel || this.eventMatch
                 || this.getParticipants().size() > 2 || this.isPartyMultiplayerMatch()))
                 || (this.botPlayerId != null && this.kit.getBotAiMode() != BotAiMode.GOMOKU);
     }
@@ -1067,6 +1068,9 @@ public abstract class Match {
             }
 
             this.state = MatchState.ENDING_MATCH;
+            if (victim != null) {
+                this.plugin.getService(VisibilityService.class).updateVisibility(victim);
+            }
 
             // Delay both result papers by two additional ticks (2 -> 4).
             final Player winner = killer;
@@ -1830,6 +1834,14 @@ public abstract class Match {
      */
     public void startRespawnProcess(Player player) {
         player.setGameMode(GameMode.SPECTATOR);
+        // Party eliminations keep the native player alive, so Bukkit never runs
+        // the vanilla death inventory wipe. Clear the defeated life before the
+        // spectator countdown; the kit is supplied again by handleRespawn.
+        player.closeInventory();
+        player.getInventory().clear();
+        player.getInventory().setArmorContents(new ItemStack[4]);
+        player.getInventory().setItemInOffHand(new ItemStack(Material.AIR));
+        player.updateInventory();
         MatchRespawnHealth.restore(player);
         player.setAllowFlight(true);
         player.setFlying(true);

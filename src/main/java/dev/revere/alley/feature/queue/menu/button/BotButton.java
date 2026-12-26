@@ -16,7 +16,7 @@ public class BotButton extends Button {
     @Override
     public ItemStack getButtonItem(Player player) {
         return new ItemBuilder(kit.getIconItemOrDefault())
-                .name("&6&l" + kit.getDisplayName())
+                .name(kit.getMenuTitle())
                 .lore(
                         "&7Fight a configurable combat bot.",
                         "",

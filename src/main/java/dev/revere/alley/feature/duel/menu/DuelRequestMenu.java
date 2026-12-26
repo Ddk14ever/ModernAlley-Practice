@@ -6,6 +6,7 @@ import dev.revere.alley.core.locale.LocaleService;
 import dev.revere.alley.core.locale.internal.impl.SettingsLocaleImpl;
 import dev.revere.alley.feature.duel.DuelRequestService;
 import dev.revere.alley.feature.kit.Kit;
+import dev.revere.alley.feature.kit.KitMenuSlots;
 import dev.revere.alley.feature.queue.Queue;
 import dev.revere.alley.feature.queue.QueueService;
 import dev.revere.alley.library.menu.Button;
@@ -38,13 +39,11 @@ public class DuelRequestMenu extends Menu {
     public Map<Integer, Button> getButtons(Player player) {
         Map<Integer, Button> buttons = new HashMap<>();
 
-        int slot = 10;
-        for (Queue queue : AlleyPlugin.getInstance().getService(QueueService.class).getQueues()) {
-            if (!queue.isRanked() && !queue.isDuos() && queue.getKit().isEnabled()) {
-                slot = this.skipIfSlotCrossingBorder(slot);
-                buttons.put(slot++, new DuelButton(this.targetPlayer, queue.getKit()));
-            }
-        }
+        java.util.List<Queue> queues = AlleyPlugin.getInstance().getService(QueueService.class).getQueues().stream()
+                .filter(queue -> !queue.isRanked() && !queue.isDuos() && queue.getKit().isEnabled())
+                .toList();
+        KitMenuSlots.assign(queues, Queue::getKit, "duel", this.getSize())
+                .forEach((slot, queue) -> buttons.put(slot, new DuelButton(this.targetPlayer, queue.getKit())));
 
         this.addGlass(buttons, Material.BLACK_STAINED_GLASS_PANE);
 

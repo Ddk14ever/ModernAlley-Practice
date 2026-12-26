@@ -4,6 +4,7 @@ import dev.revere.alley.AlleyPlugin;
 import dev.revere.alley.library.menu.Button;
 import dev.revere.alley.library.menu.Menu;
 import dev.revere.alley.feature.kit.KitCategory;
+import dev.revere.alley.feature.kit.KitMenuSlots;
 import dev.revere.alley.feature.queue.QueueService;
 import dev.revere.alley.feature.queue.Queue;
 import dev.revere.alley.feature.queue.QueueType;
@@ -36,13 +37,11 @@ public class ExtraModesMenu extends Menu {
 
         buttons.put(4, new QueueModeSwitcherButton(this.queueType, KitCategory.NORMAL));
 
-        int slot = 10;
-        for (Queue queue : AlleyPlugin.getInstance().getService(QueueService.class).getQueues()) {
-            if (shouldAddQueue(queue, queueType)) {
-                slot = this.skipIfSlotCrossingBorder(slot);
-                buttons.put(slot++, new UnrankedButton(queue));
-            }
-        }
+        java.util.List<Queue> queues = AlleyPlugin.getInstance().getService(QueueService.class).getQueues().stream()
+                .filter(queue -> shouldAddQueue(queue, queueType) && queue.getKit().isEnabled())
+                .toList();
+        KitMenuSlots.assign(queues, Queue::getKit, "unranked", this.getSize())
+                .forEach((slot, queue) -> buttons.put(slot, new UnrankedButton(queue)));
 
         this.addGlass(buttons, Material.BLACK_STAINED_GLASS_PANE);
 
